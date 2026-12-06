@@ -16,6 +16,19 @@ cloud-native deployment.
 
 Under active development.
 
+## Implemented Features
+
+### GF(2^8) Arithmetic
+
+- Field addition using bitwise XOR.
+- Multiplication by x (xtime).
+- General field multiplication using shift-and-XOR.
+- AES irreducible polynomial (0x11B).
+- Input validation and exception handling.
+- JUnit parameterized tests.
+- Exhaustive verification of all 65,536 multiplication
+  input combinations against a reference implementation.
+
 ## Planned Tech Stack
 
 - **Backend:** Java 21, Spring Boot
@@ -39,7 +52,7 @@ Under active development.
 - [x] Maven project initialization
 - [x] JUnit testing infrastructure
 - [x] Maven Wrapper
-- [ ] GF(2^8) arithmetic
+- [x] GF(2^8) arithmetic
 - [ ] Dynamic Multiplication
 - [ ] AES implementation and verification
 - [ ] Performance benchmarking
