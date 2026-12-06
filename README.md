@@ -14,6 +14,8 @@ cloud-native deployment.
 
 ## Project Status
 
+Under active development.
+
 ## Implemented Features
 
 ### GF(2^8) Arithmetic
