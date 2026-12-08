@@ -19,15 +19,17 @@ The project focuses on:
 
 Under active development.
 
-The core finite-field arithmetic, structured matrix multiplication
-architecture, recursive Dynamic Multiplication algorithm, and
-experimental AES-128 implementation have been implemented
-and verified.
+The core cryptographic modules have been implemented
+and verified:
 
-The next milestones are JCA-based AES-GCM encryption,
-performance benchmarking, and Spring Boot backend development.
+- GF(2^8) arithmetic.
+- Structured matrix multiplication architecture.
+- Recursive Dynamic Multiplication.
+- Experimental AES-128 encryption and decryption.
+- JCA-based AES-GCM authenticated encryption.
 
-The next milestone is AES implementation and integration.
+The next milestones are performance benchmarking
+and Spring Boot backend development.
 
 ## Implemented Features
 
@@ -116,6 +118,30 @@ Performance will be evaluated using JMH benchmarks.
 This implementation is intended for research, education,
 and performance benchmarking only.
 
+### JCA AES-GCM Authenticated Encryption
+
+- AES-128-GCM authenticated encryption and decryption.
+- Java Cryptography Architecture (JCA) integration.
+- SecureRandom-based 96-bit nonce generation.
+- 128-bit authentication tags.
+- Variable-length plaintext support.
+- Additional Authenticated Data (AAD) support.
+- Binary encrypted payload format.
+- Authentication failure detection.
+- Input validation and immutability.
+- Independent Cipher instances for each operation.
+- No persistent request-specific key or plaintext state.
+
+Encrypted payload format:
+
+`[12-byte nonce][ciphertext][16-byte authentication tag]`
+
+The implementation is independent of the experimental
+AES-128 block cipher and its matrix multiplication strategies.
+
+Secure key management, key rotation, and per-key encryption
+limits remain the responsibility of the calling application.
+
 ## Software Architecture
 
 The matrix multiplication module separates algorithm selection,
@@ -197,10 +223,11 @@ and regression testing through automated verification.
 | AES State Tests | 13 |
 | AES Key Schedule Tests | 14 |
 | Experimental AES-128 Tests | 13 |
+| AES-GCM Tests | 12 |
 | Application Smoke Test | 1 |
-| **Total** | **122** |
+| **Total** | **134** |
 
-All 122 JUnit tests currently pass with zero failures
+All 134 JUnit tests currently pass with zero failures
 and zero errors.
 
 Additional verification includes:
@@ -209,6 +236,9 @@ Additional verification includes:
 - 960 randomized matrix differential comparisons.
 - 512 AES encryption and decryption comparisons against JCA.
 - All 11 AES-128 round keys verified against NIST test vectors.
+- AES-GCM known-answer decryption verification.
+- Nonce, ciphertext, and authentication tag tampering detection.
+- Incorrect key and AAD rejection.
 
 Dedicated concurrency testing and runtime performance
 benchmarking have not yet been implemented.
@@ -265,12 +295,14 @@ cryptoflow/
 │   │               │   ├── NaiveMatrixMultiplier.java
 │   │               │   ├── DynamicMatrixMultiplier.java
 │   │               │   └── MatrixValidation.java
-│   │               └── aes/
-│   │                   ├── AesSBox.java
-│   │                   ├── AesState.java
-│   │                   ├── AesKeySchedule.java
-│   │                   ├── MixColumns.java
-│   │                   └── ExperimentalAes128.java
+│   │               ├── aes/
+│   │               │   ├── AesSBox.java
+│   │               │   ├── AesState.java
+│   │               │   ├── AesKeySchedule.java
+│   │               │   ├── MixColumns.java
+│   │               │   └── ExperimentalAes128.java
+│   │               └── gcm/
+│   │                   └── AesGcmCipher.java
 │   └── test/
 │       └── java/
 │           └── io/github/bagpiper1458/cryptoflow/
@@ -282,11 +314,13 @@ cryptoflow/
 │                   │   ├── NaiveMatrixMultiplierTest.java
 │                   │   ├── DynamicMatrixMultiplierTest.java
 │                   │   └── MatrixMultiplierDifferentialTest.java
-│                   └── aes/
-│                       ├── MixColumnsTest.java
-│                       ├── AesStateTest.java
-│                       ├── AesKeyScheduleTest.java
-│                       └── ExperimentalAes128Test.java
+│                   ├── aes/
+│                   │   ├── MixColumnsTest.java
+│                   │   ├── AesStateTest.java
+│                   │   ├── AesKeyScheduleTest.java
+│                   │   └── ExperimentalAes128Test.java
+│                   └── gcm/
+│                       └── AesGcmCipherTest.java
 ├── .gitattributes
 ├── .gitignore
 ├── mvnw
@@ -305,25 +339,27 @@ cryptoflow/
 - [x] Maven Wrapper
 - [x] Git repository initialization
 
-### Phase 2 — Cryptographic Core
+### Phase 2: Cryptographic Core and Performance Benchmarking
 
 - [x] GF(2^8) arithmetic
-- [x] Exhaustive finite-field multiplication verification
-- [x] Matrix multiplication architecture
+- [x] Exhaustive finite-field verification
+- [x] Structured matrix multiplication interfaces
 - [x] Naive matrix multiplication baseline
 - [x] Recursive Dynamic Multiplication
-- [x] Shared input validation
-- [x] Core arithmetic and algorithm unit testing
-- [x] Contract testing
-- [x] Randomized differential testing
-- [x] AES implementation and verification
+- [x] Randomized matrix differential testing
 - [x] AES MixColumns integration with interchangeable strategies
+- [x] AES state transformations
 - [x] AES-128 key expansion
-- [x] AES encryption and decryption
+- [x] Experimental AES-128 encryption and decryption
 - [x] NIST known-answer testing
 - [x] JCA differential testing
-- [ ] Standard AES-GCM encryption and decryption using JCA
-- [ ] JMH performance benchmarking
+- [x] JCA AES-GCM authenticated encryption
+- [x] Authentication failure and tampering tests
+- [ ] JMH benchmarking infrastructure
+- [ ] Matrix multiplication performance benchmarks
+- [ ] AES-128 performance benchmarks
+- [ ] Memory allocation analysis
+- [ ] Benchmark result documentation
 
 ### Phase 3 — Backend Engineering
 
@@ -464,16 +500,37 @@ automated verification, and performance benchmarking.
 
 ## Security Notice
 
-The experimental cryptographic implementation is intended
-for research, education, and performance benchmarking.
+CryptoFlow contains two independent cryptographic
+implementations with different purposes.
 
-It has not undergone a comprehensive cryptographic security
-audit or side-channel resistance evaluation. It must not be
-used to protect sensitive data in production environments.
+### Experimental AES-128
 
-The planned production-oriented encryption service will use
-standard Java Cryptography Architecture (JCA) implementations
-with authenticated encryption (AES-GCM).
+The custom AES-128 implementation and Dynamic Multiplication
+algorithm are intended for research, education, and
+performance benchmarking only.
 
-Experimental cryptographic implementations will remain
-separate from production-oriented cryptographic operations.
+They have not undergone a comprehensive security audit
+or side-channel resistance evaluation and must not be used
+to protect sensitive information.
+
+### JCA AES-GCM
+
+Authenticated encryption is implemented using the Java
+Cryptography Architecture and AES/GCM/NoPadding.
+
+The current implementation does not provide a complete
+production-ready security system.
+
+Production deployment requires additional safeguards,
+including:
+
+- Secure key generation, storage, and rotation.
+- Per-key encryption limits.
+- Nonce lifecycle and collision risk management.
+- Input size limits and resource protection.
+- Secure transport and access control.
+- Security auditing and operational monitoring.
+
+Do not use this project to protect sensitive information
+until the necessary security controls have been implemented
+and reviewed.
