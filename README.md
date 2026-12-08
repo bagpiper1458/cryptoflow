@@ -18,6 +18,16 @@ Under active development.
 
 ## Implemented Features
 
+### Structured Matrix-Vector Multiplication
+
+- Common interfaces for interchangeable multiplication strategies.
+- Support for Toeplitz and circulant matrices over GF(2^8).
+- Separation of matrix preparation and evaluation.
+- Naive O(N^2) multiplication with O(N) matrix storage.
+- Immutable prepared matrices using defensive copying.
+- Reusable contract tests for correctness, input validation,
+  immutability, and result independence.
+
 ### GF(2^8) Arithmetic
 
 - Field addition using bitwise XOR.
@@ -53,6 +63,8 @@ Under active development.
 - [x] JUnit testing infrastructure
 - [x] Maven Wrapper
 - [x] GF(2^8) arithmetic
+- [x] Matrix multiplication architecture
+- [x] Naive matrix multiplication baseline
 - [ ] Dynamic Multiplication
 - [ ] AES implementation and verification
 - [ ] Performance benchmarking
