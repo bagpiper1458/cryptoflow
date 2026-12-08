@@ -20,8 +20,12 @@ The project focuses on:
 Under active development.
 
 The core finite-field arithmetic, structured matrix multiplication
-architecture, and recursive Dynamic Multiplication algorithm have
-been implemented and verified.
+architecture, recursive Dynamic Multiplication algorithm, and
+experimental AES-128 implementation have been implemented
+and verified.
+
+The next milestones are JCA-based AES-GCM encryption,
+performance benchmarking, and Spring Boot backend development.
 
 The next milestone is AES implementation and integration.
 
@@ -91,6 +95,26 @@ in finite-field multiplication counts.
 Theoretical reductions in finite-field multiplication counts
 do not necessarily translate into runtime speedups.
 Performance will be evaluated using JMH benchmarks.
+
+### Experimental AES-128
+
+- Complete AES-128 single-block encryption and decryption.
+- Column-major AES state representation.
+- SubBytes and InvSubBytes transformations.
+- ShiftRows and InvShiftRows transformations.
+- MixColumns and InvMixColumns transformations.
+- AES-128 key expansion with 11 round keys.
+- Interchangeable Naive and Dynamic MixColumns strategies.
+- Constructor-based dependency injection.
+- Reusable key schedules and prepared matrices.
+- Independent mutable state for each block operation.
+- NIST known-answer and intermediate-state verification.
+- 512 reproducible encryption and decryption comparisons
+  against Java JCA.
+- Input validation and defensive copying.
+
+This implementation is intended for research, education,
+and performance benchmarking only.
 
 ## Software Architecture
 
@@ -169,16 +193,22 @@ and regression testing through automated verification.
 | Naive Matrix Multiplier Tests | 12 |
 | Dynamic Matrix Multiplier Tests | 12 |
 | Matrix Multiplier Differential Tests | 16 |
+| MixColumns Tests | 9 |
+| AES State Tests | 13 |
+| AES Key Schedule Tests | 14 |
+| Experimental AES-128 Tests | 13 |
 | Application Smoke Test | 1 |
-| **Total** | **73** |
+| **Total** | **122** |
 
-All 73 JUnit tests currently pass with zero failures
+All 122 JUnit tests currently pass with zero failures
 and zero errors.
 
-```text
-Tests run: 73, Failures: 0, Errors: 0, Skipped: 0
-BUILD SUCCESS
-```
+Additional verification includes:
+
+- 65,536 exhaustive GF(2^8) multiplication comparisons.
+- 960 randomized matrix differential comparisons.
+- 512 AES encryption and decryption comparisons against JCA.
+- All 11 AES-128 round keys verified against NIST test vectors.
 
 Dedicated concurrency testing and runtime performance
 benchmarking have not yet been implemented.
@@ -229,23 +259,34 @@ cryptoflow/
 │   │           ├── Main.java
 │   │           └── crypto/
 │   │               ├── GaloisField.java
-│   │               └── matrix/
-│   │                   ├── MatrixMultiplier.java
-│   │                   ├── PreparedMatrix.java
-│   │                   ├── NaiveMatrixMultiplier.java
-│   │                   ├── DynamicMatrixMultiplier.java
-│   │                   └── MatrixValidation.java
+│   │               ├── matrix/
+│   │               │   ├── MatrixMultiplier.java
+│   │               │   ├── PreparedMatrix.java
+│   │               │   ├── NaiveMatrixMultiplier.java
+│   │               │   ├── DynamicMatrixMultiplier.java
+│   │               │   └── MatrixValidation.java
+│   │               └── aes/
+│   │                   ├── AesSBox.java
+│   │                   ├── AesState.java
+│   │                   ├── AesKeySchedule.java
+│   │                   ├── MixColumns.java
+│   │                   └── ExperimentalAes128.java
 │   └── test/
 │       └── java/
 │           └── io/github/bagpiper1458/cryptoflow/
 │               ├── MainTest.java
 │               └── crypto/
 │                   ├── GaloisFieldTest.java
-│                   └── matrix/
-│                       ├── MatrixMultiplierContractTest.java
-│                       ├── NaiveMatrixMultiplierTest.java
-│                       ├── DynamicMatrixMultiplierTest.java
-│                       └── MatrixMultiplierDifferentialTest.java
+│                   ├── matrix/
+│                   │   ├── MatrixMultiplierContractTest.java
+│                   │   ├── NaiveMatrixMultiplierTest.java
+│                   │   ├── DynamicMatrixMultiplierTest.java
+│                   │   └── MatrixMultiplierDifferentialTest.java
+│                   └── aes/
+│                       ├── MixColumnsTest.java
+│                       ├── AesStateTest.java
+│                       ├── AesKeyScheduleTest.java
+│                       └── ExperimentalAes128Test.java
 ├── .gitattributes
 ├── .gitignore
 ├── mvnw
@@ -275,8 +316,12 @@ cryptoflow/
 - [x] Core arithmetic and algorithm unit testing
 - [x] Contract testing
 - [x] Randomized differential testing
-- [ ] AES implementation and verification
-- [ ] AES MixColumns integration with interchangeable strategies
+- [x] AES implementation and verification
+- [x] AES MixColumns integration with interchangeable strategies
+- [x] AES-128 key expansion
+- [x] AES encryption and decryption
+- [x] NIST known-answer testing
+- [x] JCA differential testing
 - [ ] Standard AES-GCM encryption and decryption using JCA
 - [ ] JMH performance benchmarking
 
