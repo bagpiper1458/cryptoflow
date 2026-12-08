@@ -1,11 +1,16 @@
 # CryptoFlow
 
-A cloud-native cryptographic processing and benchmarking platform.
+A Java cryptographic processing and benchmarking project
+building toward a cloud-native full-stack platform.
 
 ## Overview
 
-CryptoFlow aims to integrate a research-based Dynamic Multiplication
-algorithm over GF(2^8) into an experimental AES implementation.
+CryptoFlow integrates a research-based Dynamic Multiplication
+algorithm over GF(2^8) into an experimental AES-128 implementation.
+Its primary optimization targets fixed structured matrices whose
+precomputed coefficients can be reused across changing input vectors.
+The project also provides an independent JCA-based AES-GCM module
+and a reproducible performance benchmarking suite.
 
 The project focuses on:
 
@@ -19,17 +24,20 @@ The project focuses on:
 
 Under active development.
 
-The core cryptographic modules have been implemented
-and verified:
+The core cryptographic modules and performance benchmarks
+have been implemented and evaluated:
 
 - GF(2^8) arithmetic.
 - Structured matrix multiplication architecture.
 - Recursive Dynamic Multiplication.
 - Experimental AES-128 encryption and decryption.
 - JCA-based AES-GCM authenticated encryption.
+- JMH performance and memory allocation benchmarking.
+- Fixed-matrix repeated evaluation and preparation amortization analysis.
 
-The next milestones are performance benchmarking
-and Spring Boot backend development.
+The current baseline includes 134 passing JUnit tests and
+36 completed JMH benchmark configurations. The next development
+milestone is Spring Boot backend engineering (Phase 3).
 
 ## Implemented Features
 
@@ -59,8 +67,10 @@ and Spring Boot backend development.
 - Java implementation of the recursive Dynamic Multiplication
   research algorithm over GF(2^8).
 - Support for Toeplitz and circulant matrices.
-- Recursive coefficient preparation using immutable trees.
-- Immutable tree representation using Java records.
+- One-time recursive coefficient preparation using immutable trees
+  represented by Java records.
+- Reuse of prepared matrices across changing input vectors without
+  recomputing matrix-dependent coefficients.
 - O(N^log2(3)) evaluation complexity.
 - Offset-based recursive evaluation.
 - O(N) auxiliary workspace using reusable scratch regions
@@ -94,9 +104,16 @@ Dynamic Multiplication trades additional preparation time,
 coefficient storage, and auxiliary workspace for a reduction
 in finite-field multiplication counts.
 
+The primary use case is repeated multiplication with a fixed
+matrix: prepare the matrix once, then evaluate it against
+multiple input vectors. For K evaluations, the modeled average
+cost is `P / K + E`, where P is preparation time and E is
+per-vector evaluation time.
+
 Theoretical reductions in finite-field multiplication counts
-do not necessarily translate into runtime speedups.
-Performance will be evaluated using JMH benchmarks.
+do not necessarily translate into equivalent runtime speedups.
+See [Performance Benchmarking](#performance-benchmarking) for
+measured results and limitations.
 
 ### Experimental AES-128
 
@@ -169,6 +186,20 @@ Shared Components
 
 This architecture enables different multiplication strategies
 to be substituted without changing client-side computation logic.
+It also makes one-time matrix preparation explicit:
+
+```java
+MatrixMultiplier multiplier = new DynamicMatrixMultiplier();
+PreparedMatrix prepared = multiplier.prepareCirculant(firstColumn);
+
+// Reuse the same prepared matrix for different input vectors.
+int[] y1 = prepared.multiply(x1);
+int[] y2 = prepared.multiply(x2);
+```
+
+Here `firstColumn`, `x1`, and `x2` are compatible field-element
+arrays supplied by the caller. Each evaluation uses independent
+working buffers.
 
 ### Engineering Principles
 
@@ -240,8 +271,114 @@ Additional verification includes:
 - Nonce, ciphertext, and authentication tag tampering detection.
 - Incorrect key and AAD rejection.
 
-Dedicated concurrency testing and runtime performance
-benchmarking have not yet been implemented.
+Dedicated concurrency testing, integration testing, and
+application-level load testing remain future work.
+
+## Performance Benchmarking
+
+CryptoFlow uses Java Microbenchmark Harness (JMH) to measure
+execution time and allocation cost, separately from JUnit
+correctness testing. The `benchmark` Maven profile enables the
+JMH source set and builds an executable benchmark JAR.
+
+### Fixed-Matrix Repeated Evaluation
+
+The main experiment prepares a fixed circulant matrix once per
+trial and reuses its prepared representation while cycling through
+256 pre-generated input vectors. Both strategies receive the same
+matrix and vector pool for each dimension. Matrix preparation and
+random input generation are excluded from the measured evaluation;
+vector selection is included.
+
+| Matrix Size | Naive (µs/op) | Dynamic (µs/op) | Speedup |
+|---|---:|---:|---:|
+| 4 x 4 | 0.138 | 0.085 | 1.61x |
+| 16 x 16 | 2.374 | 0.793 | 2.99x |
+| 64 x 64 | 23.256 | 8.283 | 2.81x |
+| 256 x 256 | 361.659 | 75.305 | 4.80x |
+| 512 x 512 | 1,330.017 | 283.944 | 4.68x |
+
+Speedup is the ratio of Naive to Dynamic mean execution time.
+Across the five tested dimensions, Dynamic reduced repeated
+matrix evaluation time by 38.07% to 79.18%, with a maximum
+observed speedup of **4.80x at N = 256**.
+
+### Preparation and Amortization
+
+The benchmark suite measures three distinct matrix workloads:
+
+- `preparation`: matrix preparation only.
+- `evaluation`: repeated multiplication using a prepared matrix.
+- `endToEnd`: matrix preparation followed by one multiplication.
+
+Dynamic has higher preparation and allocation costs, which can
+be amortized by reusing the same prepared matrix. At N = 4,
+Dynamic was slower in the measured single-use workload (0.65x)
+but faster in repeated evaluation (1.61x).
+
+For K evaluations, the estimated average cost per multiplication
+is `P / K + E`. This is a model based on separate measurements,
+not a measured batch-size sweep. An exact break-even point has
+not been established. Allocation per operation measures allocation
+traffic, not retained prepared-matrix size or peak heap usage.
+
+### Experimental AES-128 Performance
+
+| Operation | Naive (ns/op) | Dynamic (ns/op) | JCA (ns/op) |
+|---|---:|---:|---:|
+| Encrypt | 3,253.741 | 3,230.380 | 11.004 |
+| Decrypt | 3,402.355 | 3,249.095 | 10.979 |
+
+- Dynamic decryption reduced mean execution time by 4.50%.
+- Dynamic encryption reduced mean execution time by 0.72%, but
+  the JMH-reported error intervals overlap, so no clear encryption
+  speedup was established.
+- Dynamic allocates about 4,144 B/op versus 2,704 B/op for Naive
+  in the experimental AES benchmarks.
+- JCA is a mature reference implementation, not a like-for-like
+  comparison of the two matrix multiplication strategies.
+
+AES measurements use a fixed 16-byte test block and initialized
+ciphers, excluding key preparation. JCA uses `AES/ECB/NoPadding`
+solely as a single-block benchmark reference, not as a secure
+application encryption mode. These measurements do not evaluate
+AES-GCM performance.
+
+### Benchmark Methodology
+
+| Parameter | Configuration |
+|---|---|
+| CPU | AMD Ryzen 7 8700G |
+| OS | Windows 11 Pro (build 26300) |
+| JDK | Eclipse Temurin 21.0.13.1 LTS |
+| JMH | 1.37 |
+| Mode | AverageTime |
+| Threads | 1 |
+| JVM forks | 2 |
+| Warm-up | 3 iterations x 1 second per fork |
+| Measurement | 5 iterations x 1 second per fork |
+| Matrix dimensions | 4, 16, 64, 256, 512 |
+| Vector pool | 256 per dimension |
+| Random seed | 42 + matrix size |
+| Profiling | GC allocation metrics |
+| Configurations | 30 matrix + 6 AES |
+
+Results apply to the current Java implementations, selected inputs,
+JVM, hardware, and single-threaded benchmark workloads. They do not
+establish general AES acceleration, application throughput, or
+production security. Matrix performance measurements cover circulant
+matrices only; correctness tests cover both circulant and Toeplitz
+matrices. The benchmark source was uncommitted at measurement time;
+see the report for source-version tracking limitations.
+
+### Detailed Results
+
+- [Benchmark Report](benchmarks/BENCHMARKS.md)
+- [Raw Matrix Results (JSON)](benchmarks/results/matrix-results.json)
+- [Raw AES Results (JSON)](benchmarks/results/aes-results.json)
+
+See [Run Performance Benchmarks](#run-performance-benchmarks)
+for reproduction commands.
 
 ## Current Tech Stack
 
@@ -251,6 +388,7 @@ benchmarking have not yet been implemented.
 | Build Tool | Maven |
 | Build Reproducibility | Maven Wrapper |
 | Testing | JUnit 5 |
+| Performance Benchmarking | JMH 1.37 |
 | Version Control | Git |
 | Repository Hosting | GitHub |
 
@@ -266,7 +404,6 @@ benchmarking have not yet been implemented.
 | Unit Testing | JUnit, Mockito |
 | Integration Testing | Testcontainers |
 | Code Coverage | JaCoCo |
-| Performance Benchmarking | JMH |
 | Build Tool | Maven |
 | CI/CD | GitHub Actions |
 | Containerization | Docker |
@@ -303,24 +440,34 @@ cryptoflow/
 │   │               │   └── ExperimentalAes128.java
 │   │               └── gcm/
 │   │                   └── AesGcmCipher.java
-│   └── test/
+│   ├── test/
+│   │   └── java/
+│   │       └── io/github/bagpiper1458/cryptoflow/
+│   │           ├── MainTest.java
+│   │           └── crypto/
+│   │               ├── GaloisFieldTest.java
+│   │               ├── matrix/
+│   │               │   ├── MatrixMultiplierContractTest.java
+│   │               │   ├── NaiveMatrixMultiplierTest.java
+│   │               │   ├── DynamicMatrixMultiplierTest.java
+│   │               │   └── MatrixMultiplierDifferentialTest.java
+│   │               ├── aes/
+│   │               │   ├── MixColumnsTest.java
+│   │               │   ├── AesStateTest.java
+│   │               │   ├── AesKeyScheduleTest.java
+│   │               │   └── ExperimentalAes128Test.java
+│   │               └── gcm/
+│   │                   └── AesGcmCipherTest.java
+│   └── jmh/
 │       └── java/
-│           └── io/github/bagpiper1458/cryptoflow/
-│               ├── MainTest.java
-│               └── crypto/
-│                   ├── GaloisFieldTest.java
-│                   ├── matrix/
-│                   │   ├── MatrixMultiplierContractTest.java
-│                   │   ├── NaiveMatrixMultiplierTest.java
-│                   │   ├── DynamicMatrixMultiplierTest.java
-│                   │   └── MatrixMultiplierDifferentialTest.java
-│                   ├── aes/
-│                   │   ├── MixColumnsTest.java
-│                   │   ├── AesStateTest.java
-│                   │   ├── AesKeyScheduleTest.java
-│                   │   └── ExperimentalAes128Test.java
-│                   └── gcm/
-│                       └── AesGcmCipherTest.java
+│           └── io/github/bagpiper1458/cryptoflow/benchmark/
+│               ├── MatrixMultiplicationBenchmark.java
+│               └── Aes128Benchmark.java
+├── benchmarks/
+│   ├── BENCHMARKS.md
+│   └── results/
+│       ├── matrix-results.json
+│       └── aes-results.json
 ├── .gitattributes
 ├── .gitignore
 ├── mvnw
@@ -339,7 +486,7 @@ cryptoflow/
 - [x] Maven Wrapper
 - [x] Git repository initialization
 
-### Phase 2: Cryptographic Core and Performance Benchmarking
+### Phase 2 — Cryptographic Core and Performance Benchmarking
 
 - [x] GF(2^8) arithmetic
 - [x] Exhaustive finite-field verification
@@ -355,11 +502,14 @@ cryptoflow/
 - [x] JCA differential testing
 - [x] JCA AES-GCM authenticated encryption
 - [x] Authentication failure and tampering tests
-- [ ] JMH benchmarking infrastructure
-- [ ] Matrix multiplication performance benchmarks
-- [ ] AES-128 performance benchmarks
-- [ ] Memory allocation analysis
-- [ ] Benchmark result documentation
+- [x] JMH benchmarking infrastructure
+- [x] Matrix multiplication performance benchmarks
+- [x] Fixed-matrix repeated evaluation benchmarks
+- [x] AES-128 performance benchmarks
+- [x] Memory allocation analysis
+- [x] Amortized preparation cost analysis
+- [x] JSON result export
+- [x] Benchmark result documentation
 
 ### Phase 3 — Backend Engineering
 
@@ -485,6 +635,65 @@ Hello, CryptoFlow!
 The current entry point is a smoke-test application.
 Backend services and user-facing functionality are still
 under development.
+
+### Run Performance Benchmarks
+
+The regular build does not enable the benchmark profile.
+Use a clean profile build to compile and package the JMH benchmarks.
+
+#### Windows (PowerShell)
+
+```powershell
+.\mvnw.cmd -Pbenchmark clean verify
+```
+
+#### Linux / macOS
+
+```bash
+./mvnw -Pbenchmark clean verify
+```
+
+#### List Available Benchmarks
+
+```bash
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar -l
+```
+
+#### Run a Smoke Benchmark
+
+```bash
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*MatrixMultiplicationBenchmark.evaluation" -p size=4,64 -wi 1 -i 1 -w 1s -r 1s -f 1 -t 1 -prof gc -foe true
+```
+
+Smoke measurements validate the benchmark execution path and
+should not be used as final performance results.
+
+#### Reproduce Full Benchmarks
+
+Create a separate output directory to preserve the published results.
+
+Windows (PowerShell):
+
+```powershell
+New-Item -ItemType Directory -Force -Path "benchmarks/reproduction"
+```
+
+Linux / macOS:
+
+```bash
+mkdir -p benchmarks/reproduction
+```
+
+Run the matrix and AES benchmarks from the repository root:
+
+```bash
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*MatrixMultiplicationBenchmark.*" -wi 3 -i 5 -w 1s -r 1s -f 2 -t 1 -prof gc -foe true -rf json -rff benchmarks/reproduction/matrix-results.json
+
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*Aes128Benchmark.*" -wi 3 -i 5 -w 1s -r 1s -f 2 -t 1 -prof gc -foe true -rf json -rff benchmarks/reproduction/aes-results.json
+```
+
+See the [Benchmark Report](benchmarks/BENCHMARKS.md) for the
+reference environment, detailed methodology, and results.
 
 ## Related Research
 
