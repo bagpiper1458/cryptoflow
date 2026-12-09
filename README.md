@@ -11,6 +11,8 @@ Its primary optimization targets fixed structured matrices whose
 precomputed coefficients can be reused across changing input vectors.
 The project also provides an independent JCA-based AES-GCM module
 and a reproducible performance benchmarking suite.
+A Spring Boot backend now exposes the initial HTTP API,
+providing the foundation for future cryptographic services.
 
 The project focuses on:
 
@@ -35,9 +37,12 @@ have been implemented and evaluated:
 - JMH performance and memory allocation benchmarking.
 - Fixed-matrix repeated evaluation and preparation amortization analysis.
 
-The current baseline includes 134 passing JUnit tests and
-36 completed JMH benchmark configurations. The next development
-milestone is Spring Boot backend engineering (Phase 3).
+Phase 3 (Backend Engineering) is in progress. Spring Boot
+4.2.0, embedded Tomcat, and the first REST endpoint have been
+integrated. The current baseline includes 137 passing JUnit
+tests and 36 previously completed JMH benchmark configurations.
+The next milestone is the cryptographic service layer and
+encryption/decryption REST APIs.
 
 ## Implemented Features
 
@@ -159,6 +164,21 @@ AES-128 block cipher and its matrix multiplication strategies.
 Secure key management, key rotation, and per-key encryption
 limits remain the responsibility of the calling application.
 
+### Spring Boot Backend
+
+- Spring Boot 4.2.0 with Spring MVC and embedded Tomcat.
+- Spring-managed application context and component scanning.
+- Executable application JAR with the `app` classifier.
+- Versioned REST endpoint at `GET /api/v1/status`.
+- Java record response DTO and Jackson JSON serialization.
+- MockMvc tests for successful requests, unsupported HTTP methods,
+  and unknown endpoints.
+- Separate JMH benchmark packaging preserved.
+
+The status endpoint is a basic application liveness response.
+It does not verify database or cryptographic service health.
+Encryption/decryption HTTP endpoints are not yet implemented.
+
 ## Software Architecture
 
 The matrix multiplication module separates algorithm selection,
@@ -201,6 +221,28 @@ Here `firstColumn`, `x1`, and `x2` are compatible field-element
 arrays supplied by the caller. Each evaluation uses independent
 working buffers.
 
+### Backend Request Flow
+
+```text
+HTTP Client
+    |
+    v
+Embedded Tomcat / Spring MVC DispatcherServlet
+    |
+    v
+StatusController (GET /api/v1/status)
+    |
+    v
+StatusResponse (record DTO)
+    |
+    v
+Jackson JSON serialization / HTTP response
+```
+
+The backend and cryptographic core share the existing Maven project.
+The service layer will connect them in a subsequent milestone.
+The cryptographic core remains independent of Spring-specific APIs.
+
 ### Engineering Principles
 
 - Separation of concerns.
@@ -230,6 +272,7 @@ and regression testing through automated verification.
 - Immutability and defensive copying verification.
 - Reusability and result independence verification.
 - Regression testing.
+- Spring Boot application-context and MockMvc integration testing.
 
 ### Verification Results
 
@@ -256,10 +299,11 @@ and regression testing through automated verification.
 | Experimental AES-128 Tests | 13 |
 | AES-GCM Tests | 12 |
 | Application Smoke Test | 1 |
-| **Total** | **134** |
+| Status Controller Integration Tests | 3 |
+| **Total** | **137** |
 
-All 134 JUnit tests currently pass with zero failures
-and zero errors.
+All 137 JUnit tests currently pass with zero failures,
+zero errors, and zero skipped tests.
 
 Additional verification includes:
 
@@ -271,8 +315,9 @@ Additional verification includes:
 - Nonce, ciphertext, and authentication tag tampering detection.
 - Incorrect key and AAD rejection.
 
-Dedicated concurrency testing, integration testing, and
-application-level load testing remain future work.
+The status endpoint is verified with MockMvc and manual HTTP
+requests. Dedicated concurrency testing, database integration
+testing, and application-level load testing remain future work.
 
 ## Performance Benchmarking
 
@@ -387,7 +432,10 @@ for reproduction commands.
 | Programming Language | Java 21 |
 | Build Tool | Maven |
 | Build Reproducibility | Maven Wrapper |
-| Testing | JUnit 5 |
+| Backend | Spring Boot 4.2.0, Spring MVC |
+| Web Server | Embedded Apache Tomcat |
+| JSON Serialization | Jackson |
+| Testing | JUnit Jupiter, Spring Boot Test, MockMvc |
 | Performance Benchmarking | JMH 1.37 |
 | Version Control | Git |
 | Repository Hosting | GitHub |
@@ -396,12 +444,11 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| Backend | Java 21, Spring Boot |
 | Frontend | React, TypeScript |
 | Database | MariaDB |
 | Database Migration | Flyway |
 | Authentication and Authorization | Spring Security |
-| Unit Testing | JUnit, Mockito |
+| Service Unit Testing | Mockito |
 | Integration Testing | Testcontainers |
 | Code Coverage | JaCoCo |
 | Build Tool | Maven |
@@ -423,7 +470,12 @@ cryptoflow/
 │   ├── main/
 │   │   └── java/
 │   │       └── io/github/bagpiper1458/cryptoflow/
+│   │           ├── CryptoFlowApplication.java
 │   │           ├── Main.java
+│   │           ├── controller/
+│   │           │   └── StatusController.java
+│   │           ├── dto/
+│   │           │   └── StatusResponse.java
 │   │           └── crypto/
 │   │               ├── GaloisField.java
 │   │               ├── matrix/
@@ -444,6 +496,8 @@ cryptoflow/
 │   │   └── java/
 │   │       └── io/github/bagpiper1458/cryptoflow/
 │   │           ├── MainTest.java
+│   │           ├── controller/
+│   │           │   └── StatusControllerTest.java
 │   │           └── crypto/
 │   │               ├── GaloisFieldTest.java
 │   │               ├── matrix/
@@ -513,8 +567,12 @@ cryptoflow/
 
 ### Phase 3 — Backend Engineering
 
-- [ ] Spring Boot project integration
-- [ ] REST API design and implementation
+- [x] Spring Boot project integration
+- [x] Executable application JAR and embedded web server
+- [x] Initial REST status endpoint and response DTO
+- [x] Spring MVC integration tests with MockMvc
+- [ ] Cryptographic service layer
+- [ ] Encryption and decryption REST APIs
 - [ ] Layered architecture
 - [ ] Dependency Injection
 - [ ] Request validation
@@ -618,28 +676,98 @@ cd cryptoflow
 ./mvnw test
 ```
 
-### Run the Current Application
+### Run the Spring Boot Application
 
-After successfully building the project:
+After a successful regular build, run the executable application JAR:
+
+```bash
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-app.jar
+```
+
+The embedded HTTP server starts on port 8080 by default.
+Keep this terminal running and open a second terminal for requests.
+
+Alternatively, start the application through Maven:
+
+Windows (PowerShell):
+
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+Linux / macOS:
+
+```bash
+./mvnw spring-boot:run
+```
+
+### REST API
+
+Base URL: `http://localhost:8080`
+
+| Method | Path | Description | Success Status |
+|---|---|---|---|
+| GET | `/api/v1/status` | Basic application status | 200 OK |
+
+Windows (PowerShell):
+
+```powershell
+curl.exe -i http://localhost:8080/api/v1/status
+```
+
+Linux / macOS:
+
+```bash
+curl -i http://localhost:8080/api/v1/status
+```
+
+Expected response: HTTP 200 with `Content-Type: application/json`.
+
+```json
+{
+  "application": "CryptoFlow",
+  "status": "UP"
+}
+```
+
+A POST request to this endpoint returns HTTP 405. An unknown
+endpoint returns HTTP 404. These behaviors are covered by the
+three status controller integration tests.
+
+The response is a basic liveness indicator, not a comprehensive
+health or readiness check. For local-only development, add
+`--server.address=127.0.0.1` when launching the application JAR.
+Authentication and production security controls are not yet implemented.
+
+### Build Artifacts
+
+| Artifact | Purpose |
+|---|---|
+| `cryptoflow-0.1.0-SNAPSHOT.jar` | Standard Java JAR |
+| `cryptoflow-0.1.0-SNAPSHOT-app.jar` | Executable Spring Boot application (regular build) |
+| `cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar` | Executable JMH runner (`benchmark` profile) |
+
+Stop the running application with Ctrl+C before rebuilding, especially
+on Windows, where open JAR files may prevent Maven from cleaning
+`target/`. A clean benchmark build removes the previous application JAR
+and skips Spring Boot repackaging. Run a regular clean build again
+when you want to launch the application.
+
+The original `Main` smoke-test entry point remains available in the
+standard JAR:
 
 ```bash
 java -cp target/cryptoflow-0.1.0-SNAPSHOT.jar io.github.bagpiper1458.cryptoflow.Main
 ```
 
-Expected output:
-
-```text
-Hello, CryptoFlow!
-```
-
-The current entry point is a smoke-test application.
-Backend services and user-facing functionality are still
-under development.
+Expected output: `Hello, CryptoFlow!`
 
 ### Run Performance Benchmarks
 
 The regular build does not enable the benchmark profile.
 Use a clean profile build to compile and package the JMH benchmarks.
+The archived performance results predate Spring Boot integration;
+they are not new backend performance measurements.
 
 #### Windows (PowerShell)
 

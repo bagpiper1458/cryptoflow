@@ -7,6 +7,14 @@
 
     <modelVersion>4.0.0</modelVersion>
 
+    <!-- Spring Boot dependency and plugin management. -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/>
+    </parent>
+
     <groupId>io.github.bagpiper1458</groupId>
     <artifactId>cryptoflow</artifactId>
     <version>0.1.0-SNAPSHOT</version>
@@ -18,50 +26,79 @@
     </description>
 
     <properties>
-        <maven.compiler.release>21</maven.compiler.release>
+        <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <junit.version>5.11.4</junit.version>
+        <start-class>io.github.bagpiper1458.cryptoflow.CryptoFlowApplication</start-class>
     </properties>
 
     <dependencies>
+
+        <!-- REST APIs, Spring MVC, JSON, and embedded Tomcat. -->
         <dependency>
-            <groupId>org.junit.jupiter</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <version>${junit.version}</version>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- JUnit Jupiter, Spring Boot, and Spring MVC testing. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
             <scope>test</scope>
         </dependency>
+
     </dependencies>
 
     <build>
         <plugins>
+
+            <!-- Java compilation. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.13.0</version>
             </plugin>
 
+            <!-- Automated unit testing. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.5.2</version>
             </plugin>
+
+            <!-- Package the executable Spring Boot application. -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+
+                <configuration>
+                    <mainClass>${start-class}</mainClass>
+                    <classifier>app</classifier>
+                </configuration>
+            </plugin>
+
         </plugins>
     </build>
 
     <profiles>
+
+        <!-- Opt-in performance benchmarking profile. -->
         <profile>
             <id>benchmark</id>
 
             <properties>
                 <jmh.version>1.37</jmh.version>
+
+                <!-- Do not repackage the Spring Boot application
+                     during benchmark builds. -->
+                <spring-boot.repackage.skip>true</spring-boot.repackage.skip>
             </properties>
 
             <dependencies>
+
                 <dependency>
                     <groupId>org.openjdk.jmh</groupId>
                     <artifactId>jmh-core</artifactId>
                     <version>${jmh.version}</version>
                 </dependency>
+
             </dependencies>
 
             <build>
@@ -77,6 +114,7 @@
                             <execution>
                                 <id>add-benchmark-source</id>
                                 <phase>generate-sources</phase>
+
                                 <goals>
                                     <goal>add-source</goal>
                                 </goals>
@@ -94,7 +132,6 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-compiler-plugin</artifactId>
-                        <version>3.13.0</version>
 
                         <configuration>
                             <annotationProcessorPaths>
@@ -107,7 +144,7 @@
                         </configuration>
                     </plugin>
 
-                    <!-- Package an executable benchmark JAR. -->
+                    <!-- Package an independent JMH benchmark JAR. -->
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-shade-plugin</artifactId>
@@ -115,15 +152,29 @@
 
                         <executions>
                             <execution>
+                                <id>default</id>
                                 <phase>package</phase>
+
                                 <goals>
                                     <goal>shade</goal>
                                 </goals>
 
-                                <configuration>
+                                <!-- Override Spring Boot's inherited
+                                     Shade Plugin configuration. -->
+                                <configuration combine.self="override">
+
                                     <shadedArtifactAttached>true</shadedArtifactAttached>
                                     <shadedClassifierName>benchmarks</shadedClassifierName>
                                     <createDependencyReducedPom>false</createDependencyReducedPom>
+
+                                    <!-- Include only JMH runtime dependencies. -->
+                                    <artifactSet>
+                                        <includes>
+                                            <include>org.openjdk.jmh:jmh-core</include>
+                                            <include>net.sf.jopt-simple:jopt-simple</include>
+                                            <include>org.apache.commons:commons-math3</include>
+                                        </includes>
+                                    </artifactSet>
 
                                     <filters>
                                         <filter>
@@ -150,6 +201,7 @@
                 </plugins>
             </build>
         </profile>
+
     </profiles>
 
 </project>
