@@ -11,8 +11,9 @@ Its primary optimization targets fixed structured matrices whose
 precomputed coefficients can be reused across changing input vectors.
 The project also provides an independent JCA-based AES-GCM module
 and a reproducible performance benchmarking suite.
-A Spring Boot backend now exposes the initial HTTP API,
-providing the foundation for future cryptographic services.
+A Spring Boot backend exposes versioned REST APIs for application status
+and JCA-based authenticated encryption and decryption, with input
+validation, dependency injection, and centralized error handling.
 
 The project focuses on:
 
@@ -37,12 +38,13 @@ have been implemented and evaluated:
 - JMH performance and memory allocation benchmarking.
 - Fixed-matrix repeated evaluation and preparation amortization analysis.
 
-Phase 3 (Backend Engineering) is in progress. Spring Boot
-4.2.0, embedded Tomcat, and the first REST endpoint have been
-integrated. The current baseline includes 137 passing JUnit
-tests and 36 previously completed JMH benchmark configurations.
-The next milestone is the cryptographic service layer and
-encryption/decryption REST APIs.
+Phase 3 (Backend Engineering) is in progress. Spring Boot 4.2.0,
+embedded Tomcat, the cryptographic service layer, and three REST
+endpoints have been implemented. The current baseline includes
+176 passing automated tests and 36 previously completed JMH
+benchmark configurations. The next planned milestone is OpenAPI
+documentation, followed by persistence and access control.
+The backend is intended for local development and testing only.
 
 ## Implemented Features
 
@@ -167,17 +169,24 @@ limits remain the responsibility of the calling application.
 ### Spring Boot Backend
 
 - Spring Boot 4.2.0 with Spring MVC and embedded Tomcat.
-- Spring-managed application context and component scanning.
+- Spring-managed cryptographic configuration and constructor injection.
+- Framework-independent JCA AES-GCM core behind a service layer.
 - Executable application JAR with the `app` classifier.
-- Versioned REST endpoint at `GET /api/v1/status`.
-- Java record response DTO and Jackson JSON serialization.
-- MockMvc tests for successful requests, unsupported HTTP methods,
-  and unknown endpoints.
-- Separate JMH benchmark packaging preserved.
+- Versioned REST endpoints for status, encryption, and decryption.
+- Java record request/response DTOs and Jackson JSON conversion.
+- Base64 transport of binary inputs and outputs.
+- Jakarta Bean Validation and decoded binary length validation.
+- Centralized API size constants and custom input exceptions.
+- Controller advice with stable error codes for handled crypto errors.
+- Redacted DTO string representations and `Cache-Control: no-store`
+  on successful cryptographic responses and handled crypto errors.
+- Full-context MockMvc integration tests and Mockito MVC slice tests.
+- Separate JMH benchmark packaging preserved by design.
 
-The status endpoint is a basic application liveness response.
-It does not verify database or cryptographic service health.
-Encryption/decryption HTTP endpoints are not yet implemented.
+The status endpoint is a basic liveness response, not a dependency
+health check. The encryption APIs accept caller-supplied test keys;
+key management, authentication, TLS, and deployment safeguards remain
+future work.
 
 ## Software Architecture
 
@@ -229,19 +238,31 @@ HTTP Client
     v
 Embedded Tomcat / Spring MVC DispatcherServlet
     |
-    v
-StatusController (GET /api/v1/status)
+    +-- StatusController --> StatusResponse
     |
-    v
-StatusResponse (record DTO)
-    |
-    v
-Jackson JSON serialization / HTTP response
+    +-- CryptoController
+            |  request DTO / Jakarta Bean Validation
+            |  CryptoInputDecoder / CryptoApiLimits
+            v
+        CryptoService (@Service)
+            |  constructor injection
+            v
+        AesGcmCipher (registered by CryptoConfiguration)
+            |
+            v
+        JCA AES/GCM/NoPadding
+
+Handled crypto exceptions --> GlobalExceptionHandler --> ApiErrorResponse
+Responses --> Jackson JSON serialization / HTTP response
 ```
 
-The backend and cryptographic core share the existing Maven project.
-The service layer will connect them in a subsequent milestone.
-The cryptographic core remains independent of Spring-specific APIs.
+The Spring-managed service delegates cryptographic operations to the
+existing framework-independent core. Each operation creates its own
+JCA Cipher; the service does not retain request-specific keys or data.
+The singleton design is not a substitute for concurrency testing.
+The decoder and its custom input exception do not depend on Spring Web.
+Controller advice is scoped to CryptoController, not every HTTP error
+in the application. Experimental AES-128 is not used by the REST APIs.
 
 ### Engineering Principles
 
@@ -249,7 +270,7 @@ The cryptographic core remains independent of Spring-specific APIs.
 - Abstraction and encapsulation.
 - SOLID principles.
 - Strategy Pattern.
-- Dependency Injection readiness.
+- Constructor-based dependency injection.
 - Immutability and defensive copying.
 - Reusable API contracts.
 - Test-driven development.
@@ -273,6 +294,8 @@ and regression testing through automated verification.
 - Reusability and result independence verification.
 - Regression testing.
 - Spring Boot application-context and MockMvc integration testing.
+- Web MVC slice testing with Mockito and interaction verification.
+- API error mapping, binary round trips, and boundary validation.
 
 ### Verification Results
 
@@ -300,10 +323,15 @@ and regression testing through automated verification.
 | AES-GCM Tests | 12 |
 | Application Smoke Test | 1 |
 | Status Controller Integration Tests | 3 |
-| **Total** | **137** |
+| Crypto Service Tests | 5 |
+| Crypto Configuration Integration Tests | 2 |
+| Crypto Input Decoder Tests | 12 |
+| Crypto Error Handling Integration Tests | 4 |
+| Crypto Controller Integration Tests | 12 |
+| Crypto Controller Mockito Tests | 4 |
+| **Total** | **176** |
 
-All 137 JUnit tests currently pass with zero failures,
-zero errors, and zero skipped tests.
+All 176 automated tests pass in the reported local test run.
 
 Additional verification includes:
 
@@ -315,9 +343,15 @@ Additional verification includes:
 - Nonce, ciphertext, and authentication tag tampering detection.
 - Incorrect key and AAD rejection.
 
-The status endpoint is verified with MockMvc and manual HTTP
-requests. Dedicated concurrency testing, database integration
-testing, and application-level load testing remain future work.
+The status and cryptographic endpoints are verified with MockMvc
+and manual local HTTP requests. Crypto API tests cover text and
+arbitrary binary data, empty and maximum-sized inputs, nonce
+randomization, invalid keys, tampering, incorrect AAD, malformed
+requests, both validation layers, and unsupported methods/media types.
+Mockito slice tests verify decoded arguments, rejection before service
+invocation, and generic HTTP 500 mapping for simulated security failures.
+MockMvc does not open a real TCP connection. Dedicated concurrency,
+database integration, load testing, and security auditing remain future work.
 
 ## Performance Benchmarking
 
@@ -435,7 +469,8 @@ for reproduction commands.
 | Backend | Spring Boot 4.2.0, Spring MVC |
 | Web Server | Embedded Apache Tomcat |
 | JSON Serialization | Jackson |
-| Testing | JUnit Jupiter, Spring Boot Test, MockMvc |
+| Request Validation | Jakarta Bean Validation, Hibernate Validator |
+| Testing | JUnit Jupiter, Spring Boot Test, MockMvc, Mockito |
 | Performance Benchmarking | JMH 1.37 |
 | Version Control | Git |
 | Repository Hosting | GitHub |
@@ -448,7 +483,6 @@ for reproduction commands.
 | Database | MariaDB |
 | Database Migration | Flyway |
 | Authentication and Authorization | Spring Security |
-| Service Unit Testing | Mockito |
 | Integration Testing | Testcontainers |
 | Code Coverage | JaCoCo |
 | Build Tool | Maven |
@@ -472,10 +506,28 @@ cryptoflow/
 │   │       └── io/github/bagpiper1458/cryptoflow/
 │   │           ├── CryptoFlowApplication.java
 │   │           ├── Main.java
+│   │           ├── config/
+│   │           │   └── CryptoConfiguration.java
 │   │           ├── controller/
-│   │           │   └── StatusController.java
+│   │           │   ├── StatusController.java
+│   │           │   └── CryptoController.java
 │   │           ├── dto/
-│   │           │   └── StatusResponse.java
+│   │           │   ├── StatusResponse.java
+│   │           │   ├── crypto/
+│   │           │   │   ├── EncryptRequest.java
+│   │           │   │   ├── EncryptResponse.java
+│   │           │   │   ├── DecryptRequest.java
+│   │           │   │   └── DecryptResponse.java
+│   │           │   └── error/
+│   │           │       └── ApiErrorResponse.java
+│   │           ├── exception/
+│   │           │   ├── InvalidCryptoInputException.java
+│   │           │   └── GlobalExceptionHandler.java
+│   │           ├── service/
+│   │           │   └── CryptoService.java
+│   │           ├── validation/
+│   │           │   ├── CryptoApiLimits.java
+│   │           │   └── CryptoInputDecoder.java
 │   │           └── crypto/
 │   │               ├── GaloisField.java
 │   │               ├── matrix/
@@ -496,8 +548,17 @@ cryptoflow/
 │   │   └── java/
 │   │       └── io/github/bagpiper1458/cryptoflow/
 │   │           ├── MainTest.java
+│   │           ├── config/
+│   │           │   └── CryptoConfigurationTest.java
 │   │           ├── controller/
-│   │           │   └── StatusControllerTest.java
+│   │           │   ├── StatusControllerTest.java
+│   │           │   ├── CryptoErrorHandlingTest.java
+│   │           │   ├── CryptoControllerIntegrationTest.java
+│   │           │   └── CryptoControllerMockTest.java
+│   │           ├── service/
+│   │           │   └── CryptoServiceTest.java
+│   │           ├── validation/
+│   │           │   └── CryptoInputDecoderTest.java
 │   │           └── crypto/
 │   │               ├── GaloisFieldTest.java
 │   │               ├── matrix/
@@ -571,12 +632,13 @@ cryptoflow/
 - [x] Executable application JAR and embedded web server
 - [x] Initial REST status endpoint and response DTO
 - [x] Spring MVC integration tests with MockMvc
-- [ ] Cryptographic service layer
-- [ ] Encryption and decryption REST APIs
-- [ ] Layered architecture
-- [ ] Dependency Injection
-- [ ] Request validation
-- [ ] Global exception handling
+- [x] Cryptographic service layer
+- [x] Encryption and decryption REST APIs
+- [x] Layered architecture
+- [x] Dependency Injection
+- [x] Request validation
+- [x] Global exception handling for cryptographic API errors
+- [x] Comprehensive crypto API tests with MockMvc and Mockito
 - [ ] API documentation with OpenAPI
 - [ ] MariaDB integration
 - [ ] Database schema design
@@ -681,10 +743,11 @@ cd cryptoflow
 After a successful regular build, run the executable application JAR:
 
 ```bash
-java -jar target/cryptoflow-0.1.0-SNAPSHOT-app.jar
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-app.jar --server.address=127.0.0.1
 ```
 
-The embedded HTTP server starts on port 8080 by default.
+The embedded HTTP server starts on port 8080 by default. The command
+above binds it to the loopback interface for local testing.
 Keep this terminal running and open a second terminal for requests.
 
 Alternatively, start the application through Maven:
@@ -692,33 +755,37 @@ Alternatively, start the application through Maven:
 Windows (PowerShell):
 
 ```powershell
-.\mvnw.cmd spring-boot:run
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1"
 ```
 
 Linux / macOS:
 
 ```bash
-./mvnw spring-boot:run
+./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
 ```
 
 ### REST API
 
-Base URL: `http://localhost:8080`
+Base URL: `http://127.0.0.1:8080` (local development only)
 
 | Method | Path | Description | Success Status |
 |---|---|---|---|
 | GET | `/api/v1/status` | Basic application status | 200 OK |
+| POST | `/api/v1/crypto/encrypt` | AES-128-GCM authenticated encryption | 200 OK |
+| POST | `/api/v1/crypto/decrypt` | AES-128-GCM authenticated decryption | 200 OK |
+
+#### Application Status
 
 Windows (PowerShell):
 
 ```powershell
-curl.exe -i http://localhost:8080/api/v1/status
+curl.exe -i http://127.0.0.1:8080/api/v1/status
 ```
 
 Linux / macOS:
 
 ```bash
-curl -i http://localhost:8080/api/v1/status
+curl -i http://127.0.0.1:8080/api/v1/status
 ```
 
 Expected response: HTTP 200 with `Content-Type: application/json`.
@@ -735,8 +802,116 @@ endpoint returns HTTP 404. These behaviors are covered by the
 three status controller integration tests.
 
 The response is a basic liveness indicator, not a comprehensive
-health or readiness check. For local-only development, add
-`--server.address=127.0.0.1` when launching the application JAR.
+health or readiness check.
+
+#### Cryptographic API Contract
+
+Both cryptographic endpoints consume and produce `application/json`.
+All input fields are required strings using standard Base64 (the Java
+basic decoder also accepts valid unpadded input). Empty plaintext and
+AAD are supported. Base64 is an encoding, not a security mechanism.
+
+| Field | Decoded length (bytes) | Maximum encoded characters |
+|---|---:|---:|
+| `keyBase64` | Exactly 16 | 24 |
+| `plaintextBase64` | 0–65,536 | 87,384 |
+| `payloadBase64` | 28–65,564 | 87,420 |
+| `aadBase64` | 0–4,096 | 5,464 |
+
+These are API limits, not inherent AES-GCM algorithm limits. DTO
+validation checks null and encoded length; the decoder checks format
+and decoded length. This does not enforce a total HTTP body-size limit.
+
+**POST /api/v1/crypto/encrypt**
+
+Request (public test key, never use for real data):
+
+```json
+{
+  "keyBase64": "AAECAwQFBgcICQoLDA0ODw==",
+  "plaintextBase64": "SGVsbG8=",
+  "aadBase64": ""
+}
+```
+
+Response (schematic; the actual payload varies with the nonce):
+
+```json
+{
+  "payloadBase64": "<Base64-encoded nonce, ciphertext, and tag>"
+}
+```
+
+**POST /api/v1/crypto/decrypt**
+
+Request (replace the placeholder with the actual encryption result):
+
+```json
+{
+  "keyBase64": "AAECAwQFBgcICQoLDA0ODw==",
+  "payloadBase64": "<payloadBase64 from encryption>",
+  "aadBase64": ""
+}
+```
+
+Response:
+
+```json
+{
+  "plaintextBase64": "SGVsbG8="
+}
+```
+
+The binary payload is `nonce || ciphertext || authentication tag`.
+The same key and AAD must be supplied to decrypt it. Authentication
+failure returns no plaintext. Successful crypto responses specify
+`Cache-Control: no-store`.
+
+#### Local Round-trip Example (Windows PowerShell)
+
+Keep the loopback-bound application running in another terminal.
+Use only synthetic data and the public test key shown below.
+
+```powershell
+$baseUrl = "http://127.0.0.1:8080/api/v1/crypto"
+$key = "AAECAwQFBgcICQoLDA0ODw=="
+$plaintext = "Hello, CryptoFlow!"
+$encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($plaintext))
+$body = @{ keyBase64 = $key; plaintextBase64 = $encoded; aadBase64 = "" } | ConvertTo-Json -Compress
+$encrypted = Invoke-RestMethod -Uri "$baseUrl/encrypt" -Method Post -ContentType "application/json" -Body $body
+$decryptBody = @{ keyBase64 = $key; payloadBase64 = $encrypted.payloadBase64; aadBase64 = "" } | ConvertTo-Json -Compress
+$decrypted = Invoke-RestMethod -Uri "$baseUrl/decrypt" -Method Post -ContentType "application/json" -Body $decryptBody
+$decoded = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($decrypted.plaintextBase64))
+$decoded -ceq $plaintext
+```
+
+Expected output: `True`. The decoded encrypted payload is 46 bytes
+for this 18-byte plaintext (including 28 bytes of AES-GCM overhead).
+
+#### Error Responses
+
+Handled cryptographic API failures use a consistent JSON object:
+
+```json
+{
+  "code": "DECRYPTION_FAILED",
+  "message": "Decryption authentication failed."
+}
+```
+
+| HTTP status | Error code | Condition |
+|---|---|---|
+| 400 | `INVALID_CRYPTO_INPUT` | Invalid Base64 or decoded length |
+| 400 | `VALIDATION_FAILED` | Required field or encoded length violation |
+| 400 | `MALFORMED_REQUEST` | Unreadable request body |
+| 400 | `DECRYPTION_FAILED` | Authentication failure |
+| 500 | `CRYPTO_OPERATION_FAILED` | Other checked cryptographic failures |
+
+These responses use fixed messages and `Cache-Control: no-store`.
+They do not include rejected values or internal exception details.
+Routing errors such as HTTP 404, 405, and 415 still use Spring's
+standard handling rather than this crypto-specific contract.
+
 Authentication and production security controls are not yet implemented.
 
 ### Build Artifacts
@@ -856,7 +1031,11 @@ Authenticated encryption is implemented using the Java
 Cryptography Architecture and AES/GCM/NoPadding.
 
 The current implementation does not provide a complete
-production-ready security system.
+production-ready security system. The local REST API receives raw
+caller-supplied keys, plaintext, and AAD as Base64 strings. These are
+sensitive values, not protected merely by Base64 encoding or redacted
+DTO `toString()` methods. Do not log request or response bodies, and
+do not expose the current service to untrusted networks.
 
 Production deployment requires additional safeguards,
 including:
@@ -864,8 +1043,9 @@ including:
 - Secure key generation, storage, and rotation.
 - Per-key encryption limits.
 - Nonce lifecycle and collision risk management.
-- Input size limits and resource protection.
-- Secure transport and access control.
+- Total request-body size limits, resource protection, and rate limiting.
+- Secure transport (TLS) and authentication/authorization.
+- Review of request, exception, and infrastructure logging for data leakage.
 - Security auditing and operational monitoring.
 
 Do not use this project to protect sensitive information
