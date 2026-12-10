@@ -41,9 +41,10 @@ have been implemented and evaluated:
 Phase 3 (Backend Engineering) is in progress. Spring Boot 4.2.0,
 embedded Tomcat, the cryptographic service layer, and three REST
 endpoints have been implemented. The current baseline includes
-176 passing automated tests and 36 previously completed JMH
-benchmark configurations. The next planned milestone is OpenAPI
-documentation, followed by persistence and access control.
+184 passing automated tests and 36 previously completed JMH
+benchmark configurations. OpenAPI 3.1 documentation and interactive
+Swagger UI have been integrated. The next planned milestone is MariaDB
+persistence, followed by database migrations and access control.
 The backend is intended for local development and testing only.
 
 ## Implemented Features
@@ -181,6 +182,9 @@ limits remain the responsibility of the calling application.
 - Redacted DTO string representations and `Cache-Control: no-store`
   on successful cryptographic responses and handled crypto errors.
 - Full-context MockMvc integration tests and Mockito MVC slice tests.
+- OpenAPI 3.1 specification and interactive Swagger UI via Springdoc.
+- API metadata, operation descriptions, response schemas, and examples.
+- Automated verification of the generated specification and executable examples.
 - Separate JMH benchmark packaging preserved by design.
 
 The status endpoint is a basic liveness response, not a dependency
@@ -264,6 +268,23 @@ The decoder and its custom input exception do not depend on Spring Web.
 Controller advice is scoped to CryptoController, not every HTTP error
 in the application. Experimental AES-128 is not used by the REST APIs.
 
+### API Documentation Architecture
+
+```text
+OpenApiConfiguration + Controller annotations + DTO annotations
+    |
+    v
+Springdoc --> /v3/api-docs (OpenAPI JSON) --> Swagger UI
+    |
+    v
+OpenApiDocumentationTest (MockMvc + JsonPath)
+```
+
+Springdoc derives API paths, schemas, and Bean Validation constraints
+from the application. Explicit Swagger annotations describe operation
+semantics, decoded binary size limits, error responses, and examples.
+Documentation annotations do not replace runtime validation.
+
 ### Engineering Principles
 
 - Separation of concerns.
@@ -296,6 +317,7 @@ and regression testing through automated verification.
 - Spring Boot application-context and MockMvc integration testing.
 - Web MVC slice testing with Mockito and interaction verification.
 - API error mapping, binary round trips, and boundary validation.
+- Generated OpenAPI contract checks and executable documentation examples.
 
 ### Verification Results
 
@@ -329,9 +351,10 @@ and regression testing through automated verification.
 | Crypto Error Handling Integration Tests | 4 |
 | Crypto Controller Integration Tests | 12 |
 | Crypto Controller Mockito Tests | 4 |
-| **Total** | **176** |
+| OpenAPI Documentation Tests | 8 |
+| **Total** | **184** |
 
-All 176 automated tests pass in the reported local test run.
+All 184 automated tests pass in the reported local test run.
 
 Additional verification includes:
 
@@ -350,6 +373,12 @@ randomization, invalid keys, tampering, incorrect AAD, malformed
 requests, both validation layers, and unsupported methods/media types.
 Mockito slice tests verify decoded arguments, rejection before service
 invocation, and generic HTTP 500 mapping for simulated security failures.
+OpenAPI tests check metadata, operation summaries and tags, response
+schema references, required fields, encoded length limits, Base64
+content encoding, error codes, and examples. They also execute the
+documented fixed decryption example and an encryption/decryption
+round trip using the generated request examples. These tests do not
+constitute full OpenAPI specification conformance testing or browser E2E testing.
 MockMvc does not open a real TCP connection. Dedicated concurrency,
 database integration, load testing, and security auditing remain future work.
 
@@ -470,7 +499,8 @@ for reproduction commands.
 | Web Server | Embedded Apache Tomcat |
 | JSON Serialization | Jackson |
 | Request Validation | Jakarta Bean Validation, Hibernate Validator |
-| Testing | JUnit Jupiter, Spring Boot Test, MockMvc, Mockito |
+| API Documentation | Springdoc OpenAPI 3.2.1, OpenAPI 3.1, Swagger UI |
+| Testing | JUnit Jupiter, Spring Boot Test, MockMvc, Mockito, JsonPath |
 | Performance Benchmarking | JMH 1.37 |
 | Version Control | Git |
 | Repository Hosting | GitHub |
@@ -507,7 +537,8 @@ cryptoflow/
 │   │           ├── CryptoFlowApplication.java
 │   │           ├── Main.java
 │   │           ├── config/
-│   │           │   └── CryptoConfiguration.java
+│   │           │   ├── CryptoConfiguration.java
+│   │           │   └── OpenApiConfiguration.java
 │   │           ├── controller/
 │   │           │   ├── StatusController.java
 │   │           │   └── CryptoController.java
@@ -554,7 +585,8 @@ cryptoflow/
 │   │           │   ├── StatusControllerTest.java
 │   │           │   ├── CryptoErrorHandlingTest.java
 │   │           │   ├── CryptoControllerIntegrationTest.java
-│   │           │   └── CryptoControllerMockTest.java
+│   │           │   ├── CryptoControllerMockTest.java
+│   │           │   └── OpenApiDocumentationTest.java
 │   │           ├── service/
 │   │           │   └── CryptoServiceTest.java
 │   │           ├── validation/
@@ -639,7 +671,9 @@ cryptoflow/
 - [x] Request validation
 - [x] Global exception handling for cryptographic API errors
 - [x] Comprehensive crypto API tests with MockMvc and Mockito
-- [ ] API documentation with OpenAPI
+- [x] API documentation with OpenAPI and Swagger UI
+- [x] OpenAPI metadata, endpoint and schema documentation
+- [x] Automated OpenAPI contract and executable example tests
 - [ ] MariaDB integration
 - [ ] Database schema design
 - [ ] Database migration with Flyway
@@ -763,6 +797,54 @@ Linux / macOS:
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
 ```
+
+### Interactive API Documentation
+
+After starting the application locally, open one of the following URLs:
+
+| Resource | URL |
+|---|---|
+| Swagger UI | http://127.0.0.1:8080/swagger-ui.html |
+| OpenAPI JSON | http://127.0.0.1:8080/v3/api-docs |
+| OpenAPI YAML | http://127.0.0.1:8080/v3/api-docs.yaml |
+
+The generated specification uses OpenAPI 3.1. The API title is
+`CryptoFlow REST API`, and `info.version` is `v1`, which describes
+the REST API version rather than the Maven application version.
+
+Swagger UI groups endpoints into **Application Status** and
+**Cryptographic Operations**. It documents request and response
+schemas, Base64 encoding, validation constraints, and the handled
+cryptographic HTTP 400 and 500 responses. Framework-level routing
+errors are not exhaustively documented by the custom error contract.
+
+#### Try encryption and decryption in Swagger UI
+
+1. Expand `POST /api/v1/crypto/encrypt` and select **Try it out**.
+2. Use the documented test request and select **Execute**.
+3. Copy the returned `payloadBase64` value.
+4. Expand `POST /api/v1/crypto/decrypt`, select **Try it out**,
+   replace its `payloadBase64` with the value from step 3, and keep
+   the same test key and AAD as in the encryption request.
+5. Execute the request and verify that the response contains
+   `plaintextBase64` equal to `SGVsbG8sIENyeXB0b0Zsb3ch`
+   (UTF-8 text: `Hello, CryptoFlow!`).
+
+The documented decryption example can also be executed independently:
+
+```json
+{
+  "keyBase64": "AAECAwQFBgcICQoLDA0ODw==",
+  "payloadBase64": "AAAAAAAAAAAAAAAAAbPrP/a3hs+R8AocD8fc8s6Mtm62l5uSsYueovywYLyzVQ==",
+  "aadBase64": "Y3J5cHRvZmxvdy10ZXN0"
+}
+```
+
+This fixed example uses a test-only key and nonce. It must not be
+reused as a production encryption configuration. Real encryption
+requests generate random nonces, so the returned payload will normally
+be different. Use only non-sensitive test inputs: Swagger UI displays
+request bodies, responses, and generated curl commands in the browser.
 
 ### REST API
 
@@ -1035,7 +1117,9 @@ production-ready security system. The local REST API receives raw
 caller-supplied keys, plaintext, and AAD as Base64 strings. These are
 sensitive values, not protected merely by Base64 encoding or redacted
 DTO `toString()` methods. Do not log request or response bodies, and
-do not expose the current service to untrusted networks.
+do not expose the current service to untrusted networks. Interactive
+API documentation is also intended for local development only; review
+its access controls before any deployment.
 
 Production deployment requires additional safeguards,
 including:
