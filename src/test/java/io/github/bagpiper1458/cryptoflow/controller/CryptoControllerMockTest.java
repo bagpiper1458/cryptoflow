@@ -6,14 +6,17 @@ import java.util.Base64;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import io.github.bagpiper1458.cryptoflow.repository.UserRepository;
 import io.github.bagpiper1458.cryptoflow.service.CryptoService;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.Mockito.*;
 
@@ -25,6 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * using a mocked service dependency.
  */
 @WebMvcTest(CryptoController.class)
+@AutoConfigureMockMvc(addFilters = false)
 class CryptoControllerMockTest {
 
     @Autowired
@@ -32,6 +36,9 @@ class CryptoControllerMockTest {
 
     @MockitoBean
     private CryptoService cryptoService;
+
+    @MockitoBean
+    private UserRepository userRepository;
 
     private static String encode(byte[] value) {
         return Base64.getEncoder().encodeToString(value);
@@ -49,6 +56,7 @@ class CryptoControllerMockTest {
         byte[] payload = new byte[31];
 
         when(cryptoService.encrypt(
+            eq(1L),
             any(byte[].class),
             any(byte[].class),
             any(byte[].class)
@@ -68,6 +76,7 @@ class CryptoControllerMockTest {
 
         mockMvc.perform(
                 post("/api/v1/crypto/encrypt")
+                    .principal(() -> "1")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request)
             )
@@ -80,6 +89,7 @@ class CryptoControllerMockTest {
             ));
 
         verify(cryptoService).encrypt(
+            eq(1L),
             aryEq(key),
             aryEq(plaintext),
             aryEq(aad)
@@ -99,6 +109,7 @@ class CryptoControllerMockTest {
         byte[] plaintext = new byte[]{1, 2, 3};
 
         when(cryptoService.decrypt(
+            eq(1L),
             any(byte[].class),
             any(byte[].class),
             any(byte[].class)
@@ -118,6 +129,7 @@ class CryptoControllerMockTest {
 
         mockMvc.perform(
                 post("/api/v1/crypto/decrypt")
+                    .principal(() -> "1")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request)
             )
@@ -130,6 +142,7 @@ class CryptoControllerMockTest {
             ));
 
         verify(cryptoService).decrypt(
+            eq(1L),
             aryEq(key),
             aryEq(payload),
             aryEq(aad)
@@ -143,6 +156,7 @@ class CryptoControllerMockTest {
         throws Exception {
 
         when(cryptoService.encrypt(
+            eq(1L),
             any(byte[].class),
             any(byte[].class),
             any(byte[].class)
@@ -162,6 +176,7 @@ class CryptoControllerMockTest {
 
         mockMvc.perform(
                 post("/api/v1/crypto/encrypt")
+                    .principal(() -> "1")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request)
             )
@@ -179,6 +194,7 @@ class CryptoControllerMockTest {
             .andExpect(jsonPath("$.payloadBase64").doesNotExist());
 
         verify(cryptoService).encrypt(
+            eq(1L),
             aryEq(new byte[16]),
             aryEq(new byte[]{1, 2, 3}),
             aryEq(new byte[0])
@@ -199,6 +215,7 @@ class CryptoControllerMockTest {
 
         mockMvc.perform(
                 post("/api/v1/crypto/encrypt")
+                    .principal(() -> "1")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request)
             )

@@ -11,10 +11,11 @@ Its primary optimization targets fixed structured matrices whose
 precomputed coefficients can be reused across changing input vectors.
 The project also provides an independent JCA-based AES-GCM module
 and a reproducible performance benchmarking suite.
-A Spring Boot backend exposes versioned REST APIs for application status
-and JCA-based authenticated encryption and decryption, with input
-validation, dependency injection, and centralized error handling.
-MariaDB persistence records successful cryptographic operation metadata
+A Spring Boot backend exposes eight versioned REST APIs for status,
+registration, login, JCA-based authenticated encryption and decryption,
+user profiles, paginated operation history, and personal statistics.
+Spring Security provides stateless JWT authentication and authorization.
+MariaDB persistence stores user accounts and successful operation metadata
 using Spring Data JPA, Hibernate, and versioned Flyway migrations.
 
 The project focuses on:
@@ -40,15 +41,17 @@ have been implemented and evaluated:
 - JMH performance and memory allocation benchmarking.
 - Fixed-matrix repeated evaluation and preparation amortization analysis.
 
-Phase 3 (Backend Engineering) is in progress. Spring Boot 4.2.0,
-embedded Tomcat, the cryptographic service layer, and three REST
-endpoints have been implemented. The current baseline includes
-195 passing automated tests and 36 previously completed JMH
-benchmark configurations. OpenAPI 3.1 documentation and interactive
-Swagger UI have been integrated. MariaDB, Spring Data JPA, Flyway,
-and Testcontainers now support operation metadata persistence and
-real-database integration testing. The next milestone is authentication
-and authorization with Spring Security.
+Phase 3 (Backend Engineering) is in its final verification stage.
+The eight REST endpoints, Spring Security, BCrypt password hashing,
+JWT authentication, user-owned operation metadata, personal queries,
+and interactive OpenAPI 3.1 documentation are implemented.
+The current local baseline is **251 passing automated tests** (zero failures,
+errors, or skipped tests), including real MariaDB integration tests,
+security tests, and OpenAPI contract checks. Swagger UI manual acceptance
+and post-security JMH smoke checks have been reported successful.
+The 36 previously completed JMH benchmark configurations remain the
+reference performance results. The next milestone is final backend
+verification before React and TypeScript frontend development.
 The backend is intended for local development and testing only.
 
 ## Implemented Features
@@ -177,7 +180,7 @@ limits remain the responsibility of the calling application.
 - Spring-managed cryptographic configuration and constructor injection.
 - Framework-independent JCA AES-GCM core behind a service layer.
 - Executable application JAR with the `app` classifier.
-- Versioned REST endpoints for status, encryption, and decryption.
+- Eight versioned REST endpoints covering status, authentication, crypto operations, and the user dashboard.
 - Java record request/response DTOs and Jackson JSON conversion.
 - Base64 transport of binary inputs and outputs.
 - Jakarta Bean Validation and decoded binary length validation.
@@ -193,7 +196,7 @@ limits remain the responsibility of the calling application.
 
 The status endpoint is a basic liveness response, not a dependency
 health check. The encryption APIs accept caller-supplied test keys;
-key management, authentication, TLS, and deployment safeguards remain
+key management, TLS, and additional deployment safeguards remain
 future work.
 
 ### MariaDB Persistence and Database Migration
@@ -208,10 +211,37 @@ future work.
 - Handled persistence failures return the existing generic HTTP 500 error contract.
 - Isolated MariaDB integration tests using Testcontainers and Spring Boot service connections.
 
-Only operation IDs, types, and timestamps are persisted. No keys,
-plaintext, ciphertext, nonce, authentication tag, or AAD are stored by
-this persistence path. User ownership and operation-history endpoints
-are deferred until authentication and authorization are implemented.
+User accounts store a username, BCrypt password hash, ID, and UTC
+creation timestamp. Successful operation records store an ID, user ID,
+operation type, and UTC timestamp. No cryptographic keys, plaintext,
+ciphertext, nonce, authentication tag, or AAD are persisted by this path.
+Legacy anonymous records are retained with NULL user IDs and excluded
+from all personal history and statistics queries.
+
+### Authentication, Authorization and User Dashboard
+
+- Registration with lowercase-normalized usernames and a database uniqueness constraint.
+- BCrypt password hashing (cost factor 12); minimum 15 Unicode code points,
+  maximum 72 UTF-8 bytes, with validation before hashing.
+- Generic login errors for unknown usernames and incorrect passwords.
+- Signed HS256 JWT access tokens with a 900-second lifetime, issuer
+  `cryptoflow`, audience `cryptoflow-api`, and positive user ID subject.
+- Signature, issuer, audience, expiration and subject validation, plus
+  a database existence check on bearer authentication.
+- Stateless Spring Security resource server; explicit public endpoints
+  and default-deny authorization for unlisted routes.
+- User identity obtained from the validated principal, not client-supplied IDs.
+- Profile DTOs omit passwords and password hashes.
+- Personal operation history sorted by creation time and ID descending,
+  with zero-based offset pagination (default size 20, maximum 100).
+- Per-user encryption/decryption statistics and real-database isolation tests.
+- Consistent handled security errors, including JSON HTTP 401 and 403,
+  sanitized bearer challenges, and no-store responses.
+- Swagger HTTP Bearer authentication and automated security contract checks.
+
+Tokens are signed, not encrypted. Authentication is distinct from AES-GCM
+message authentication. No refresh tokens, server-side token revocation,
+role administration, or production login rate limiting are implemented.
 
 ## Software Architecture
 
@@ -258,48 +288,51 @@ working buffers.
 ### Backend Request Flow
 
 ```text
-HTTP Client
+HTTP Client (Swagger UI / future React frontend)
     |
     v
-Embedded Tomcat / Spring MVC DispatcherServlet
-    |
+Embedded Tomcat / Spring Security Filter Chain
+    |  JWT signature and claims validation
+    |  UserJwtAuthenticationConverter --> UserRepository (existence check)
+    |  Public routes / authenticated routes / default deny
+    v
+Spring MVC DispatcherServlet
     +-- StatusController --> StatusResponse
-    |
-    +-- CryptoController
-            |  request DTO / Jakarta Bean Validation
-            |  CryptoInputDecoder / CryptoApiLimits
-            v
-        CryptoService (@Service)
-            |  constructor injection
-            +-- AesGcmCipher (registered by CryptoConfiguration)
-            |       |
-            |       v
-            |   JCA AES/GCM/NoPadding
-            |
-            +-- On cryptographic success: CryptoOperationRepository
+    +-- AuthController --> AuthService / LoginService
+    |       +-- BCrypt PasswordEncoder
+    |       +-- UserRepository / JwtTokenService
+    +-- CryptoController --> CryptoService
+    |       +-- CryptoInputDecoder / Jakarta Bean Validation
+    |       +-- AesGcmCipher --> JCA AES/GCM/NoPadding
+    |       +-- On success: CryptoOperationRepository (validated user ID)
+    +-- UserQueryController --> UserQueryService (read-only queries)
+            +-- UserRepository / CryptoOperationRepository
                     |
                     v
-                Hibernate / HikariCP / MariaDB Connector/J
-                    |
-                    v
-                MariaDB (operation metadata)
+            Hibernate / HikariCP / MariaDB Connector/J --> MariaDB
 
-Handled crypto and persistence exceptions --> GlobalExceptionHandler --> ApiErrorResponse
+SecurityErrorHandler / scoped controller error handlers --> ApiErrorResponse
 Responses --> Jackson JSON serialization / HTTP response
 ```
 
-The Spring-managed service delegates cryptographic operations to the
-existing framework-independent core. Each operation creates its own
-JCA Cipher; the service does not retain request-specific keys or data.
-The singleton design is not a substitute for concurrency testing.
-The decoder and its custom input exception do not depend on Spring Web.
-Controller advice is scoped to CryptoController, not every HTTP error
-in the application. Experimental AES-128 is not used by the REST APIs.
+The cryptographic service delegates to the framework-independent JCA core.
+Each operation creates its own Cipher; the service does not retain request-specific
+keys or data. The singleton design is not a substitute for concurrency testing.
+The experimental AES-128 implementation is not used by the REST APIs.
+
+Protected requests are authenticated before reaching the controller. JWTs
+carry the user's ID as their subject. A signed token for a nonexistent user is
+rejected. Controllers use the authenticated principal to assign operation
+ownership and scope personal queries. The database foreign key enforces
+referential integrity; it does not itself enforce per-user authorization.
+The JWT existence check requires a database lookup on each bearer-authenticated
+request. CSRF protection is disabled for this stateless bearer-header API;
+reassess this design if cookie-based authentication is introduced.
 
 ### API Documentation Architecture
 
 ```text
-OpenApiConfiguration + Controller annotations + DTO annotations
+OpenApiConfiguration + OpenApiSecurityConfiguration + Controller / DTO annotations
     |
     v
 Springdoc --> /v3/api-docs (OpenAPI JSON) --> Swagger UI
@@ -311,37 +344,50 @@ OpenApiDocumentationTest (MockMvc + JsonPath)
 Springdoc derives API paths, schemas, and Bean Validation constraints
 from the application. Explicit Swagger annotations describe operation
 semantics, decoded binary size limits, error responses, and examples.
-Documentation annotations do not replace runtime validation.
+The OpenApiCustomizer declares bearerAuth only on the five protected
+operations and documents shared security errors. Documentation does not
+replace runtime validation or authorization.
 
 ### Persistence Architecture
 
 ```text
-Spring Boot startup
-    |
-    v
-Flyway --> versioned SQL migrations --> MariaDB
-    |
-    v
-Hibernate schema validation --> JPA repository ready
+Spring Boot startup --> Flyway versioned migrations --> MariaDB
+                    --> Hibernate schema validation --> JPA repositories
+
+users (1) <--- nullable user_id foreign key --- (N) crypto_operations
 ```
 
 | Table | Column | Type / Constraint |
 |---|---|---|
+| `users` | `id` | BIGINT, primary key, auto-increment |
+| `users` | `username` | VARCHAR(64), NOT NULL, UNIQUE, ASCII binary collation |
+| `users` | `password_hash` | VARCHAR(255), NOT NULL |
+| `users` | `created_at` | DATETIME(6), NOT NULL, UTC by convention |
 | `crypto_operations` | `id` | BIGINT, primary key, auto-increment |
+| `crypto_operations` | `user_id` | BIGINT, nullable foreign key to `users.id` |
 | `crypto_operations` | `operation_type` | VARCHAR(16), NOT NULL, CHECK (ENCRYPT / DECRYPT) |
-| `crypto_operations` | `created_at` | DATETIME(6), NOT NULL, UTC by application convention |
+| `crypto_operations` | `created_at` | DATETIME(6), NOT NULL, UTC by convention |
 | `flyway_schema_history` | — | Flyway-managed migration history |
 
-`V1__create_crypto_operations.sql` defines the initial application
-schema. Flyway owns schema changes; Hibernate uses `ddl-auto=validate`.
-The operation timestamp is generated in UTC by the service and truncated
-to microsecond precision by the entity. DATETIME itself has no time zone.
+| Migration | Purpose |
+|---|---|
+| `V1__create_crypto_operations.sql` | Initial operation metadata schema |
+| `V2__create_users.sql` | User accounts and unique usernames |
+| `V3__add_user_id_to_crypto_operations.sql` | User ownership, foreign key, and composite indexes |
 
-The service writes a record after a successful AES-GCM operation, using
-Spring Data JPA's repository transaction. A handled database/transaction
-failure produces a generic HTTP 500 rather than returning the crypto result.
-This is operation metadata, not an exactly-once request ledger or a complete
-audit log: a database commit and delivery of an HTTP response are not atomic.
+Indexes `(user_id, created_at, id)` and `(user_id, operation_type)` support
+personal history and statistics. The foreign key uses RESTRICT for parent
+updates/deletes. Legacy rows retain NULL ownership; the API assigns a positive
+user ID to new successful operations. Flyway owns schema changes; Hibernate
+uses `ddl-auto=validate`. DATETIME itself has no timezone; application timestamps
+are UTC by convention, and dashboard DTOs convert them to UTC instants.
+
+The service writes a record after a successful AES-GCM operation using the
+repository transaction. A handled persistence failure produces a generic HTTP
+500 rather than returning the crypto result. Metadata is not an exactly-once
+request ledger or a complete audit log: database commit and HTTP delivery are
+not atomic. Offset pagination can shift when new operations arrive between
+page requests. No account deletion or retention API is implemented.
 
 ### Engineering Principles
 
@@ -379,6 +425,10 @@ and regression testing through automated verification.
 - Real MariaDB integration testing with Testcontainers and Flyway.
 - Repository CRUD, derived query, rollback, and constraint verification.
 - API-to-database integration testing and simulated persistence failure mapping.
+- Registration, BCrypt, login and JWT claims/signature validation.
+- Default-deny authorization, nonexistent-user rejection and security error contracts.
+- Cross-user isolation, spoofed query ID rejection, pagination and per-user statistics.
+- OpenAPI bearer security scheme and public/protected operation contract testing.
 
 ### Verification Results
 
@@ -412,12 +462,18 @@ and regression testing through automated verification.
 | Crypto Error Handling Integration Tests | 4 |
 | Crypto Controller Integration Tests | 13 |
 | Crypto Controller Mockito Tests | 4 |
-| OpenAPI Documentation Tests | 8 |
+| OpenAPI Documentation Tests | 12 |
 | Crypto Operation Repository Tests | 6 |
-| Crypto Persistence Integration Tests | 4 |
-| **Total** | **195** |
+| Crypto Persistence Integration Tests | 5 |
+| User Repository Tests | 4 |
+| User Registration Integration Tests | 8 |
+| User Login Integration Tests | 6 |
+| Security Integration Tests | 16 |
+| Crypto Operation Ownership Tests | 6 |
+| User Query Integration Tests | 11 |
+| **Total** | **251** |
 
-All 195 automated tests pass in the reported local test run
+All 251 automated tests pass in the reported local test run
 (0 failures, 0 errors, 0 skipped).
 
 Additional verification includes:
@@ -430,28 +486,34 @@ Additional verification includes:
 - Nonce, ciphertext, and authentication tag tampering detection.
 - Incorrect key and AAD rejection.
 
-The status and cryptographic endpoints are verified with MockMvc
-and manual local HTTP requests. Crypto API tests cover text and
-arbitrary binary data, empty and maximum-sized inputs, nonce
-randomization, invalid keys, tampering, incorrect AAD, malformed
-requests, both validation layers, and unsupported methods/media types.
-Mockito slice tests verify decoded arguments, rejection before service
-invocation, and generic HTTP 500 mapping for simulated security failures.
-OpenAPI tests check metadata, operation summaries and tags, response
-schema references, required fields, encoded length limits, Base64
-content encoding, error codes, and examples. They also execute the
-documented fixed decryption example and an encryption/decryption
-round trip using the generated request examples. These tests do not
-constitute full OpenAPI specification conformance testing or browser E2E testing.
-MockMvc does not open a real TCP connection. Six repository tests and
-four API persistence tests use isolated MariaDB Testcontainers with the
-same Flyway migration as the development database. Existing database-independent
-Spring Boot tests use a mock repository; a separate test simulates a database
-failure and verifies HTTP 500 with the existing error contract.
-The test database is named `cryptoflow_test`, and its name is checked before
-clearing test data. The development Compose database is not used by these tests.
-A local manual check also confirmed two ENCRYPT and two DECRYPT records
-in MariaDB. Dedicated concurrency, load testing, and security auditing remain
+The status and cryptographic endpoints are verified with MockMvc and manual
+local HTTP requests. Crypto API tests cover text and arbitrary binary data,
+empty and maximum-sized inputs, nonce randomization, invalid keys, tampering,
+incorrect AAD, malformed requests, and both validation layers. Mockito slice
+tests verify decoded arguments and user ID propagation, rejection before
+service invocation, and generic HTTP 500 mapping. OpenAPI tests check metadata,
+operation summaries and tags, schemas, required fields, size limits, Base64
+encoding, error codes, executable examples, and bearer security contracts.
+These tests are not full specification conformance tests or browser E2E tests.
+
+Security integration tests exercise the actual JWT encoder, decoder and
+security filter chain, including missing, malformed, tampered and expired
+tokens, incorrect issuer/audience, missing expiration, invalid subject,
+nonexistent users, stateless requests and default-deny authorization.
+Real MariaDB tests verify registration and login, V2/V3 migrations, foreign
+keys, operation ownership, stable pagination, cross-user isolation, spoofed
+user IDs, empty history, statistics, and newly recorded crypto operations.
+
+MockMvc does not open a real TCP connection. Database integration tests use
+isolated MariaDB Testcontainers and the same Flyway migrations as development.
+The test database is named `cryptoflow_test`; destructive test cleanup checks
+that name. The development Compose database is not used by the tests.
+Manual local checks confirmed JWT-protected requests, preservation of six
+legacy anonymous records during migration, correct ownership of new records,
+and Swagger login/authorize/crypto/dashboard flows. JMH smoke regression
+checks after Spring Security integration were reported successful; these
+are not new formal performance measurements. Dedicated concurrency testing,
+load testing, automated browser E2E testing and security auditing remain
 future work.
 
 ## Performance Benchmarking
@@ -569,7 +631,8 @@ for reproduction commands.
 | Build Reproducibility | Maven Wrapper |
 | Backend | Spring Boot 4.2.0, Spring MVC |
 | Web Server | Embedded Apache Tomcat |
-| JSON Serialization | Jackson |
+| JSON Serialization | Jackson 3 |
+| Authentication and Authorization | Spring Security, OAuth2 Resource Server (JWT), BCrypt, HS256 |
 | Request Validation | Jakarta Bean Validation, Hibernate Validator |
 | API Documentation | Springdoc OpenAPI 3.2.1, OpenAPI 3.1, Swagger UI |
 | Database | MariaDB 11.4 LTS (11.4.14 verified locally) |
@@ -586,7 +649,6 @@ for reproduction commands.
 | Category | Technology |
 |---|---|
 | Frontend | React, TypeScript |
-| Authentication and Authorization | Spring Security |
 | Code Coverage | JaCoCo |
 | Build Tool | Maven |
 | CI/CD | GitHub Actions |
@@ -608,36 +670,62 @@ cryptoflow/
 │   │   ├── resources/
 │   │   │   ├── application.properties
 │   │   │   └── db/migration/
-│   │   │       └── V1__create_crypto_operations.sql
+│   │   │       ├── V1__create_crypto_operations.sql
+│   │   │       ├── V2__create_users.sql
+│   │   │       └── V3__add_user_id_to_crypto_operations.sql
 │   │   └── java/
 │   │       └── io/github/bagpiper1458/cryptoflow/
 │   │           ├── CryptoFlowApplication.java
 │   │           ├── Main.java
 │   │           ├── config/
 │   │           │   ├── CryptoConfiguration.java
-│   │           │   └── OpenApiConfiguration.java
+│   │           │   ├── OpenApiConfiguration.java
+│   │           │   ├── OpenApiSecurityConfiguration.java
+│   │           │   ├── JwtConfiguration.java
+│   │           │   ├── PasswordConfiguration.java
+│   │           │   └── SecurityConfiguration.java
 │   │           ├── controller/
 │   │           │   ├── StatusController.java
-│   │           │   └── CryptoController.java
+│   │           │   ├── CryptoController.java
+│   │           │   ├── AuthController.java
+│   │           │   └── UserQueryController.java
 │   │           ├── dto/
 │   │           │   ├── StatusResponse.java
+│   │           │   ├── auth/ (registration and login DTOs)
+│   │           │   ├── user/ (profile DTO)
 │   │           │   ├── crypto/
 │   │           │   │   ├── EncryptRequest.java
 │   │           │   │   ├── EncryptResponse.java
 │   │           │   │   ├── DecryptRequest.java
-│   │           │   │   └── DecryptResponse.java
+│   │           │   │   ├── DecryptResponse.java
+│   │           │   │   ├── OperationResponse.java
+│   │           │   │   ├── OperationHistoryResponse.java
+│   │           │   │   └── OperationStatisticsResponse.java
 │   │           │   └── error/
 │   │           │       └── ApiErrorResponse.java
 │   │           ├── entity/
 │   │           │   ├── CryptoOperation.java
-│   │           │   └── OperationType.java
+│   │           │   ├── OperationType.java
+│   │           │   └── User.java
 │   │           ├── repository/
-│   │           │   └── CryptoOperationRepository.java
+│   │           │   ├── CryptoOperationRepository.java
+│   │           │   └── UserRepository.java
 │   │           ├── exception/
 │   │           │   ├── InvalidCryptoInputException.java
-│   │           │   └── GlobalExceptionHandler.java
+│   │           │   ├── GlobalExceptionHandler.java
+│   │           │   ├── AuthExceptionHandler.java
+│   │           │   ├── DuplicateUsernameException.java
+│   │           │   ├── InvalidCredentialsException.java
+│   │           │   └── InvalidRegistrationException.java
+│   │           ├── security/
+│   │           │   ├── JwtTokenService.java
+│   │           │   ├── UserJwtAuthenticationConverter.java
+│   │           │   └── SecurityErrorHandler.java
 │   │           ├── service/
-│   │           │   └── CryptoService.java
+│   │           │   ├── CryptoService.java
+│   │           │   ├── AuthService.java
+│   │           │   ├── LoginService.java
+│   │           │   └── UserQueryService.java
 │   │           ├── validation/
 │   │           │   ├── CryptoApiLimits.java
 │   │           │   └── CryptoInputDecoder.java
@@ -672,9 +760,16 @@ cryptoflow/
 │   │           │   ├── CryptoControllerIntegrationTest.java
 │   │           │   ├── CryptoControllerMockTest.java
 │   │           │   ├── OpenApiDocumentationTest.java
-│   │           │   └── CryptoPersistenceIntegrationTest.java
+│   │           │   ├── CryptoPersistenceIntegrationTest.java
+│   │           │   ├── UserRegistrationIntegrationTest.java
+│   │           │   ├── UserLoginIntegrationTest.java
+│   │           │   └── UserQueryIntegrationTest.java
 │   │           ├── repository/
-│   │           │   └── CryptoOperationRepositoryTest.java
+│   │           │   ├── CryptoOperationRepositoryTest.java
+│   │           │   ├── CryptoOperationOwnershipTest.java
+│   │           │   └── UserRepositoryTest.java
+│   │           ├── security/
+│   │           │   └── SecurityIntegrationTest.java
 │   │           ├── service/
 │   │           │   └── CryptoServiceTest.java
 │   │           ├── validation/
@@ -772,8 +867,13 @@ cryptoflow/
 - [x] Successful operation metadata persistence
 - [x] Isolated MariaDB repository and API integration tests
 - [x] Persistence failure handling
-- [ ] Authentication and authorization with Spring Security
-- [ ] User accounts and user-owned operation history
+- [x] Authentication and authorization with Spring Security
+- [x] User registration, BCrypt password hashing, and JWT login
+- [x] User accounts and user-owned operation history
+- [x] Personal profile, paginated history, and statistics APIs
+- [x] User isolation and security integration testing
+- [x] Security error handling and Swagger bearer authentication
+- [ ] Final backend verification and release preparation
 
 ### Phase 4 — Frontend Development
 
@@ -782,6 +882,7 @@ cryptoflow/
 - [ ] Algorithm benchmarking dashboard
 - [ ] Backend API integration
 - [ ] Authentication interface
+- [ ] Personal profile, history, pagination, and statistics dashboard
 - [ ] Error handling and loading states
 
 ### Phase 5 — Testing Infrastructure and CI/CD
@@ -843,9 +944,10 @@ git clone https://github.com/bagpiper1458/cryptoflow.git
 cd cryptoflow
 ```
 
-### Start the Local Database
+### Configure Secrets and Start the Local Database
 
-Create a local `.env` file with two distinct development-only passwords.
+Create a local `.env` file with two distinct development-only passwords
+and a randomly generated Base64-encoded 32-byte JWT signing secret.
 Do not commit `.env`. The `.env.example` file documents the required variables.
 
 Windows (PowerShell):
@@ -857,20 +959,33 @@ if (-not (Test-Path .env)) {
         "MARIADB_ROOT_PASSWORD=$([guid]::NewGuid().ToString('N'))"
     ) | Set-Content -Path .env -Encoding ascii
 }
+if (-not (Select-String -Path .env -Pattern '^JWT_SECRET_BASE64=' -Quiet)) {
+    $bytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    Add-Content -Path .env -Value "JWT_SECRET_BASE64=$([Convert]::ToBase64String($bytes))" -Encoding ascii
+}
 ```
 
-Linux / macOS (requires OpenSSL for this example):
+Linux / macOS (requires OpenSSL):
 
 ```bash
+umask 077
 if [ ! -f .env ]; then
-    (umask 077; printf 'MARIADB_PASSWORD=%s\nMARIADB_ROOT_PASSWORD=%s\n' \
-        "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env)
+    printf 'MARIADB_PASSWORD=%s\nMARIADB_ROOT_PASSWORD=%s\n' \
+        "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env
+fi
+if ! grep -q '^JWT_SECRET_BASE64=' .env; then
+    printf '\nJWT_SECRET_BASE64=%s\n' "$(openssl rand -base64 32)" >> .env
 fi
 ```
 
-Alternatively, copy `.env.example` to `.env` and fill both values
-with distinct local-only passwords. The generated hexadecimal format above
-avoids quoting or shell expansion issues.
+Alternatively, copy `.env.example` and fill all three variables with nonempty
+values. If the JWT entry already exists but is empty or invalid, replace that
+entry with a freshly generated Base64 encoding of exactly 32 random bytes.
+Keep existing database credentials when upgrading an initialized volume.
+Do not reuse the test-only JWT key or share local secrets. Replacing the
+signing secret invalidates previously issued tokens.
 
 ```bash
 docker compose config --quiet
@@ -893,7 +1008,7 @@ is initialized; changing `.env` does not automatically rotate existing credentia
 Keep Docker Engine running for the full test suite, including benchmark-profile
 verification. Testcontainers starts its own temporary MariaDB containers and
 uses dynamically allocated ports. The Compose development database and its
-password are not required for the tests.
+password and production JWT secret are not required for the tests. Test configuration uses a separate test-only signing key.
 
 #### Windows (PowerShell)
 
@@ -925,13 +1040,14 @@ password are not required for the tests.
 
 After a successful regular build, ensure the Compose database is healthy.
 Docker Compose reads `.env` automatically, but a Java process launched on the
-host does not. Load the application database password into the same shell
-that will launch Spring Boot (do not print the value).
+host does not. Load the application database password and JWT secret into
+the same shell that will launch Spring Boot (do not print the values).
 
 Windows (PowerShell, for the generated `.env` format):
 
 ```powershell
 $env:MARIADB_PASSWORD = (Get-Content .env | Where-Object { $_ -match '^MARIADB_PASSWORD=' }) -replace '^MARIADB_PASSWORD=', ''
+$env:JWT_SECRET_BASE64 = (Get-Content .env | Where-Object { $_ -match '^JWT_SECRET_BASE64=' }) -replace '^JWT_SECRET_BASE64=', ''
 java -jar target/cryptoflow-0.1.0-SNAPSHOT-app.jar --server.address=127.0.0.1
 ```
 
@@ -939,18 +1055,19 @@ Linux / macOS (for the generated `.env` format):
 
 ```bash
 export MARIADB_PASSWORD="$(sed -n 's/^MARIADB_PASSWORD=//p' .env)"
+export JWT_SECRET_BASE64="$(sed -n 's/^JWT_SECRET_BASE64=//p' .env)"
 java -jar target/cryptoflow-0.1.0-SNAPSHOT-app.jar --server.address=127.0.0.1
 ```
 
 On startup, Flyway applies pending migrations and Hibernate validates
 entity mappings against the schema. A reachable database and valid credentials
-are required for normal application startup.
+and a valid JWT signing secret are required for normal application startup.
 
 The embedded HTTP server starts on port 8080 by default. The command
 above binds it to the loopback interface for local testing.
 Keep this terminal running and open a second terminal for requests.
 
-Alternatively, after loading the database password into the shell, start the application through Maven:
+Alternatively, after loading both application secrets into the shell, start the application through Maven:
 
 Windows (PowerShell):
 
@@ -978,15 +1095,16 @@ inside the MariaDB client, not in the host PowerShell or shell:
 ```sql
 SHOW TABLES;
 SELECT version, description, success FROM flyway_schema_history;
-SELECT id, operation_type, created_at FROM crypto_operations ORDER BY id;
-SELECT operation_type, COUNT(*) AS total
+SELECT id, username, created_at FROM users;
+SELECT id, user_id, operation_type, created_at FROM crypto_operations ORDER BY id;
+SELECT user_id, operation_type, COUNT(*) AS total
 FROM crypto_operations
-GROUP BY operation_type;
+GROUP BY user_id, operation_type;
 EXIT;
 ```
 
 A successful encryption/decryption round trip adds one ENCRYPT and one
-DECRYPT record. Failed authentication or invalid requests should not add
+DECRYPT record owned by the authenticated user. Legacy anonymous rows have NULL user IDs. Failed authentication or invalid requests should not add
 records. Timestamps are UTC; existing records may remain from earlier runs.
 Do not edit an already applied migration to change the schema: add a new
 versioned migration instead.
@@ -1005,23 +1123,31 @@ The generated specification uses OpenAPI 3.1. The API title is
 `CryptoFlow REST API`, and `info.version` is `v1`, which describes
 the REST API version rather than the Maven application version.
 
-Swagger UI groups endpoints into **Application Status** and
-**Cryptographic Operations**. It documents request and response
-schemas, Base64 encoding, validation constraints, and the handled
-cryptographic HTTP 400 and 500 responses. Framework-level routing
-errors are not exhaustively documented by the custom error contract.
+Swagger UI groups endpoints into **Application Status**, **Authentication**,
+**Cryptographic Operations**, and **User Dashboard**. It documents schemas,
+validation constraints, Base64 encoding, and handled error responses.
 
-#### Try encryption and decryption in Swagger UI
+#### Authenticate and try the protected APIs in Swagger UI
 
-1. Expand `POST /api/v1/crypto/encrypt` and select **Try it out**.
-2. Use the documented test request and select **Execute**.
-3. Copy the returned `payloadBase64` value.
-4. Expand `POST /api/v1/crypto/decrypt`, select **Try it out**,
-   replace its `payloadBase64` with the value from step 3, and keep
-   the same test key and AAD as in the encryption request.
-5. Execute the request and verify that the response contains
-   `plaintextBase64` equal to `SGVsbG8sIENyeXB0b0Zsb3ch`
-   (UTF-8 text: `Hello, CryptoFlow!`).
+1. Expand `POST /api/v1/auth/register` and create a local test account
+   using a unique username and a development-only password.
+2. Execute `POST /api/v1/auth/login` with the same credentials and copy
+   the returned `accessToken` (without quotation marks).
+3. Select **Authorize**, paste only the JWT (no `Bearer ` prefix),
+   select **Authorize**, and close the dialog.
+4. Execute `GET /api/v1/users/me` to verify the current profile.
+5. Execute `POST /api/v1/crypto/encrypt` with the documented test input.
+   Copy the resulting `payloadBase64`.
+6. Execute `POST /api/v1/crypto/decrypt` using that payload and the
+   same key and AAD. Verify that the returned Base64 plaintext matches
+   the encryption input.
+7. Check `GET /api/v1/crypto/operations` and `GET /api/v1/crypto/statistics`.
+8. Select **Authorize → Logout** and confirm a protected request now
+   returns HTTP 401. This clears the UI credential, not server-side token
+   validity. Tokens expire after 900 seconds (subject to validation clock skew).
+
+Use only synthetic data. Swagger UI and the browser may display passwords,
+keys, tokens, and request/response values; do not share them.
 
 The documented decryption example can also be executed independently:
 
@@ -1043,11 +1169,16 @@ request bodies, responses, and generated curl commands in the browser.
 
 Base URL: `http://127.0.0.1:8080` (local development only)
 
-| Method | Path | Description | Success Status |
-|---|---|---|---|
-| GET | `/api/v1/status` | Basic application status | 200 OK |
-| POST | `/api/v1/crypto/encrypt` | AES-128-GCM authenticated encryption | 200 OK |
-| POST | `/api/v1/crypto/decrypt` | AES-128-GCM authenticated decryption | 200 OK |
+| Method | Path | Description | JWT | Success |
+|---|---|---|---|---|
+| GET | `/api/v1/status` | Basic application status | No | 200 |
+| POST | `/api/v1/auth/register` | Create an account | No | 201 |
+| POST | `/api/v1/auth/login` | Obtain a JWT access token | No | 200 |
+| POST | `/api/v1/crypto/encrypt` | AES-128-GCM encryption | Yes | 200 |
+| POST | `/api/v1/crypto/decrypt` | AES-128-GCM decryption | Yes | 200 |
+| GET | `/api/v1/users/me` | Current user profile | Yes | 200 |
+| GET | `/api/v1/crypto/operations` | Personal operation history | Yes | 200 |
+| GET | `/api/v1/crypto/statistics` | Personal operation counts | Yes | 200 |
 
 #### Application Status
 
@@ -1072,16 +1203,38 @@ Expected response: HTTP 200 with `Content-Type: application/json`.
 }
 ```
 
-A POST request to this endpoint returns HTTP 405. An unknown
-endpoint returns HTTP 404. These behaviors are covered by the
-three status controller integration tests.
+An anonymous POST to this endpoint or request to an unknown endpoint
+returns HTTP 401 under the default-deny policy. An authenticated request
+to an unlisted route is denied with HTTP 403.
 
 The response is a basic liveness indicator, not a comprehensive
 health or readiness check.
 
+#### Authentication API Contract
+
+Registration and login consume JSON with `username` and `password`.
+Usernames contain 3–64 ASCII letters, digits, or underscores and are normalized
+to lowercase. Registration requires at least 15 Unicode code points and at
+most 72 UTF-8 bytes; NUL and malformed Unicode are rejected. BCrypt stores a
+salted hash rather than the original password. Duplicate usernames return 409.
+Successful registration returns `id`, `username`, and `createdAt` (UTC by
+application convention). Login returns HTTP 200 with:
+
+```json
+{
+  "accessToken": "<signed JWT>",
+  "tokenType": "Bearer",
+  "expiresIn": 900
+}
+```
+
+Include `Authorization: Bearer <accessToken>` for all five protected APIs.
+Unknown usernames and incorrect passwords return the same generic 401 error.
+The access token is not a refresh token, and client-side logout does not revoke it.
+
 #### Cryptographic API Contract
 
-Both cryptographic endpoints consume and produce `application/json`.
+Both cryptographic endpoints require bearer authentication and consume and produce `application/json`.
 All input fields are required strings using standard Base64 (the Java
 basic decoder also accepts valid unpadded input). Empty plaintext and
 AAD are supported. Base64 is an encoding, not a security mechanism.
@@ -1142,30 +1295,68 @@ The same key and AAD must be supplied to decrypt it. Authentication
 failure returns no plaintext. Successful crypto responses specify
 `Cache-Control: no-store`.
 
+#### User Dashboard API Contract
+
+The user ID is derived exclusively from the validated JWT principal.
+`GET /api/v1/users/me` returns `id`, `username` and `createdAt` (UTC instant).
+`GET /api/v1/crypto/operations?page=0&size=20` returns:
+
+```json
+{
+  "operations": [
+    {"id": 8, "operationType": "DECRYPT", "createdAt": "2026-12-11T18:10:52.115509Z"}
+  ],
+  "page": 0,
+  "size": 20,
+  "totalElements": 1,
+  "totalPages": 1,
+  "hasNext": false
+}
+```
+
+This is an illustrative response. Page is zero-based (0–10000), size is
+1–100, and invalid values return 400. Ordering is `createdAt DESC, id DESC`.
+A page beyond the available results returns an empty list. A user with no
+operations receives zero totals. Other users and legacy anonymous rows are excluded.
+`GET /api/v1/crypto/statistics` returns `totalOperations`, `encryptionCount`,
+and `decryptionCount`. All three successful responses use `Cache-Control: no-store`.
+
 #### Local Round-trip Example (Windows PowerShell)
 
 Keep the loopback-bound application running in another terminal.
-Use only synthetic data and the public test key shown below.
+Use only synthetic data and the public test key shown below. This script
+registers a fresh local account; it does not print the password or JWT.
 
 ```powershell
-$baseUrl = "http://127.0.0.1:8080/api/v1/crypto"
+$baseUrl = "http://127.0.0.1:8080/api/v1"
+$auth = @{
+    username = "demo_$([guid]::NewGuid().ToString('N'))"
+    password = "$([guid]::NewGuid().ToString('N'))"
+} | ConvertTo-Json -Compress
+$registered = Invoke-RestMethod -Uri "$baseUrl/auth/register" -Method Post -ContentType "application/json" -Body $auth -ErrorAction Stop
+$login = Invoke-RestMethod -Uri "$baseUrl/auth/login" -Method Post -ContentType "application/json" -Body $auth -ErrorAction Stop
+$headers = @{ Authorization = "Bearer $($login.accessToken)" }
 $key = "AAECAwQFBgcICQoLDA0ODw=="
 $plaintext = "Hello, CryptoFlow!"
 $encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($plaintext))
 $body = @{ keyBase64 = $key; plaintextBase64 = $encoded; aadBase64 = "" } | ConvertTo-Json -Compress
-$encrypted = Invoke-RestMethod -Uri "$baseUrl/encrypt" -Method Post -ContentType "application/json" -Body $body
+$encrypted = Invoke-RestMethod -Uri "$baseUrl/crypto/encrypt" -Method Post -Headers $headers -ContentType "application/json" -Body $body -ErrorAction Stop
 $decryptBody = @{ keyBase64 = $key; payloadBase64 = $encrypted.payloadBase64; aadBase64 = "" } | ConvertTo-Json -Compress
-$decrypted = Invoke-RestMethod -Uri "$baseUrl/decrypt" -Method Post -ContentType "application/json" -Body $decryptBody
+$decrypted = Invoke-RestMethod -Uri "$baseUrl/crypto/decrypt" -Method Post -Headers $headers -ContentType "application/json" -Body $decryptBody -ErrorAction Stop
 $decoded = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($decrypted.plaintextBase64))
 $decoded -ceq $plaintext
+Invoke-RestMethod -Uri "$baseUrl/users/me" -Headers $headers
+Invoke-RestMethod -Uri "$baseUrl/crypto/operations?page=0&size=1" -Headers $headers | ConvertTo-Json -Depth 10
+Invoke-RestMethod -Uri "$baseUrl/crypto/statistics" -Headers $headers
 ```
 
-Expected output: `True`. The decoded encrypted payload is 46 bytes
-for this 18-byte plaintext (including 28 bytes of AES-GCM overhead).
+Expected: `True`, the new user's profile, one item on the first page with two
+total operations, and statistics of 2 total, 1 encryption and 1 decryption.
+The payload is 46 bytes for this 18-byte plaintext (28 bytes of AES-GCM overhead).
 
 #### Error Responses
 
-Handled cryptographic API failures use a consistent JSON object:
+Handled cryptographic, authentication, query validation, and security failures use a consistent JSON object:
 
 ```json
 {
@@ -1177,17 +1368,23 @@ Handled cryptographic API failures use a consistent JSON object:
 | HTTP status | Error code | Condition |
 |---|---|---|
 | 400 | `INVALID_CRYPTO_INPUT` | Invalid Base64 or decoded length |
-| 400 | `VALIDATION_FAILED` | Required field or encoded length violation |
+| 400 | `VALIDATION_FAILED` | Invalid DTO fields or pagination parameters |
 | 400 | `MALFORMED_REQUEST` | Unreadable request body |
-| 400 | `DECRYPTION_FAILED` | Authentication failure |
+| 400 | `DECRYPTION_FAILED` | AES-GCM message authentication failure |
+| 400 | `INVALID_AUTHENTICATION_REQUEST` | Invalid bearer authentication request |
+| 401 | `INVALID_CREDENTIALS` | Invalid username or password |
+| 401 | `UNAUTHORIZED` | Missing or invalid access token |
+| 403 | `FORBIDDEN` | Authorization denied |
+| 409 | `USERNAME_ALREADY_EXISTS` | Duplicate normalized username |
+| 500 | `AUTH_OPERATION_FAILED` | Handled authentication operation failure |
 | 500 | `CRYPTO_OPERATION_FAILED` | Other checked cryptographic failures or handled persistence/transaction failures |
 
 These responses use fixed messages and `Cache-Control: no-store`.
 They do not include rejected values or internal exception details.
-Routing errors such as HTTP 404, 405, and 415 still use Spring's
-standard handling rather than this crypto-specific contract.
-
-Authentication and production security controls are not yet implemented.
+Security-filter 401 and 403 responses include a sanitized `WWW-Authenticate`
+challenge. Unlisted routes are denied by security before MVC routing. Framework
+routing errors and unexpected infrastructure failures are not exhaustively
+covered by this error contract.
 
 ### Build Artifacts
 
@@ -1244,8 +1441,16 @@ java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar -l
 java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*MatrixMultiplicationBenchmark.evaluation" -p size=4,64 -wi 1 -i 1 -w 1s -r 1s -f 1 -t 1 -prof gc -foe true
 ```
 
-Smoke measurements validate the benchmark execution path and
-should not be used as final performance results.
+For post-integration regression checks, the full set of benchmark methods
+can also be exercised with short runs:
+
+```bash
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*MatrixMultiplicationBenchmark.*" -p size=4 -wi 1 -i 1 -w 1s -r 1s -f 1 -t 1 -prof gc -foe true
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*Aes128Benchmark.*" -wi 1 -i 1 -w 1s -r 1s -f 1 -t 1 -prof gc -foe true
+```
+
+Smoke measurements validate the benchmark execution path and should not be
+used as final performance results.
 
 #### Reproduce Full Benchmarks
 
@@ -1315,10 +1520,11 @@ do not expose the current service to untrusted networks. Interactive
 API documentation is also intended for local development only; review
 its access controls before any deployment.
 
-The database persistence path stores operation type and UTC timestamp only,
-not cryptographic inputs or outputs. This metadata is not a complete audit
+The database persistence path stores user account data (including password
+hashes) and user-owned operation metadata, not cryptographic inputs or outputs. This metadata is not a complete audit
 trail and may still reveal usage patterns. The Compose database credentials
-are local development secrets stored in a Git-ignored `.env` file, not a
+and JWT signing secret are local development secrets stored in a Git-ignored
+`.env` file, not a
 production secret-management solution. Docker port binding is loopback-only;
 production database access, least-privilege grants, backups, and retention
 policies require separate design.
@@ -1330,7 +1536,10 @@ including:
 - Per-key encryption limits.
 - Nonce lifecycle and collision risk management.
 - Total request-body size limits, resource protection, and rate limiting.
-- Secure transport (TLS) and authentication/authorization.
+- Secure transport (TLS), production secret storage and signing-key rotation.
+- Login rate limiting, account lifecycle, password policy review and token revocation strategy.
+- Deployment-specific authorization review, Swagger access restrictions, and CORS policy.
+- Robust authentication infrastructure failure handling and security logging.
 - Review of request, exception, and infrastructure logging for data leakage.
 - Security auditing and operational monitoring.
 

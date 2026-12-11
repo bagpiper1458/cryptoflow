@@ -21,7 +21,13 @@ public record ApiErrorResponse(
             "VALIDATION_FAILED",
             "MALFORMED_REQUEST",
             "DECRYPTION_FAILED",
-            "CRYPTO_OPERATION_FAILED"
+            "CRYPTO_OPERATION_FAILED",
+            "USERNAME_ALREADY_EXISTS",
+            "INVALID_CREDENTIALS",
+            "AUTH_OPERATION_FAILED",
+            "UNAUTHORIZED",
+            "FORBIDDEN",
+            "INVALID_AUTHENTICATION_REQUEST"
         }
     )
     String code,

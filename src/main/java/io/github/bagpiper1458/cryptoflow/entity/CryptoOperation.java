@@ -24,6 +24,12 @@ public class CryptoOperation {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(
+        name = "user_id",
+        updatable = false
+    )
+    private Long userId;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(
@@ -45,6 +51,9 @@ public class CryptoOperation {
         // Required by JPA.
     }
 
+    /**
+     * Constructor for legacy anonymous operations.
+     */
     public CryptoOperation(
             OperationType operationType,
             LocalDateTime createdAt) {
@@ -58,8 +67,33 @@ public class CryptoOperation {
         ).truncatedTo(ChronoUnit.MICROS);
     }
 
+    /**
+     * Constructor for user-owned operations.
+     */
+    public CryptoOperation(
+            Long userId,
+            OperationType operationType,
+            LocalDateTime createdAt) {
+
+        this(operationType, createdAt);
+
+        this.userId = Objects.requireNonNull(
+            userId, "userId must not be null"
+        );
+
+        if (userId <= 0) {
+            throw new IllegalArgumentException(
+                "userId must be positive"
+            );
+        }
+    }
+
     public Long getId() {
         return id;
+    }
+
+    public Long getUserId() {
+        return userId;
     }
 
     public OperationType getOperationType() {
