@@ -15,12 +15,17 @@ import io.github.bagpiper1458.cryptoflow.service.CryptoService;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 /**
  * Integration tests for cryptographic API error responses.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class CryptoErrorHandlingTest {
+
+    @MockitoBean
+    private CryptoOperationRepository repository;
 
     @Autowired
     private MockMvc mockMvc;

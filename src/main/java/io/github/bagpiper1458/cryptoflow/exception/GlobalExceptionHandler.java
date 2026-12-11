@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import io.github.bagpiper1458.cryptoflow.controller.CryptoController;
 import io.github.bagpiper1458.cryptoflow.dto.error.ApiErrorResponse;
 
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 /**
  * Centralizes exception handling for cryptographic REST APIs.
  *
@@ -84,5 +86,21 @@ public class GlobalExceptionHandler {
             .status(status)
             .cacheControl(CacheControl.noStore())
             .body(new ApiErrorResponse(code, message));
+    }
+
+    @ExceptionHandler({
+        DataAccessException.class,
+        TransactionException.class
+    })
+    public ResponseEntity<ApiErrorResponse> handlePersistenceFailure(
+            RuntimeException exception) {
+
+        return ResponseEntity
+            .status(HttpStatus.INTERNAL_SERVER_ERROR)
+            .cacheControl(CacheControl.noStore())
+            .body(new ApiErrorResponse(
+                "CRYPTO_OPERATION_FAILED",
+                "Unable to complete the cryptographic operation."
+            ));
     }
 }

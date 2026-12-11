@@ -13,12 +13,17 @@ import io.github.bagpiper1458.cryptoflow.service.CryptoService;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 /**
  * Verifies Spring bean registration and dependency injection
  * for cryptographic components.
  */
 @SpringBootTest
 class CryptoConfigurationTest {
+
+    @MockitoBean
+    private CryptoOperationRepository repository;
 
     @Autowired
     private ApplicationContext applicationContext;
@@ -73,4 +78,5 @@ class CryptoConfigurationTest {
             cryptoService.decrypt(key, corePayload, aad)
         );
     }
+
 }

@@ -1,51 +1,65 @@
 package io.github.bagpiper1458.cryptoflow.service;
 
-import java.security.GeneralSecurityException;
-import java.util.Objects;
+import io.github.bagpiper1458.cryptoflow.crypto.gcm.AesGcmCipher;
+import io.github.bagpiper1458.cryptoflow.entity.CryptoOperation;
+import io.github.bagpiper1458.cryptoflow.entity.OperationType;
+import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
 
 import org.springframework.stereotype.Service;
 
-import io.github.bagpiper1458.cryptoflow.crypto.gcm.AesGcmCipher;
+import java.security.GeneralSecurityException;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Objects;
 
-/**
- * Provides application-level authenticated encryption
- * and decryption operations.
- */
 @Service
 public class CryptoService {
 
     private final AesGcmCipher aesGcmCipher;
+    private final CryptoOperationRepository repository;
 
-    public CryptoService(AesGcmCipher aesGcmCipher) {
-        this.aesGcmCipher = Objects.requireNonNull(
-            aesGcmCipher,
-            "aesGcmCipher must not be null"
-        );
+    public CryptoService(
+            AesGcmCipher aesGcmCipher,
+            CryptoOperationRepository repository) {
+
+        this.aesGcmCipher = Objects.requireNonNull(aesGcmCipher);
+        this.repository = Objects.requireNonNull(repository);
     }
 
-    /**
-     * Encrypts plaintext using AES-128-GCM.
-     *
-     * @return nonce || ciphertext || authentication tag
-     */
     public byte[] encrypt(
-        byte[] key,
-        byte[] plaintext,
-        byte[] aad
-    ) throws GeneralSecurityException {
+            byte[] key,
+            byte[] plaintext,
+            byte[] aad) throws GeneralSecurityException {
 
-        return aesGcmCipher.encrypt(key, plaintext, aad);
+        byte[] payload = aesGcmCipher.encrypt(
+            key, plaintext, aad
+        );
+
+        recordOperation(OperationType.ENCRYPT);
+
+        return payload;
     }
 
-    /**
-     * Decrypts and authenticates an AES-128-GCM payload.
-     */
     public byte[] decrypt(
-        byte[] key,
-        byte[] payload,
-        byte[] aad
-    ) throws GeneralSecurityException {
+            byte[] key,
+            byte[] payload,
+            byte[] aad) throws GeneralSecurityException {
 
-        return aesGcmCipher.decrypt(key, payload, aad);
+        byte[] plaintext = aesGcmCipher.decrypt(
+            key, payload, aad
+        );
+
+        recordOperation(OperationType.DECRYPT);
+
+        return plaintext;
+    }
+
+    private void recordOperation(OperationType operationType) {
+        CryptoOperation operation = new CryptoOperation(
+            operationType,
+            LocalDateTime.now(ZoneOffset.UTC)
+        );
+
+        repository.save(operation);
     }
 }

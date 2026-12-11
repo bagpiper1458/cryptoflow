@@ -20,6 +20,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 /**
  * Verifies the generated OpenAPI specification and ensures
  * that documented examples are compatible with the actual APIs.
@@ -27,6 +29,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 class OpenApiDocumentationTest {
+
+    @MockitoBean
+    private CryptoOperationRepository repository;
 
     private static final String DOCS_URL =
         "/v3/api-docs";
