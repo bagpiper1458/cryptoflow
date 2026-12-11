@@ -16,13 +16,38 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
+import io.github.bagpiper1458.cryptoflow.repository.UserRepository;
+
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import io.github.bagpiper1458.cryptoflow.security.JwtTokenService;
+
+import org.junit.jupiter.api.BeforeEach;
+
+import static org.mockito.Mockito.when;
+
 /**
  * Integration tests for cryptographic API error responses.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class CryptoErrorHandlingTest {
+
+    @BeforeEach
+    void setUpAuthenticatedUser() {
+        when(userRepository.existsById(1L))
+            .thenReturn(true);
+    }
+
+    @Autowired
+    private JwtTokenService jwtTokenService;
+
+    private String authorizationHeader() {
+        return "Bearer " +
+            jwtTokenService.generateAccessToken(1L);
+    }
+
+    @MockitoBean
+    private UserRepository userRepository;
 
     @MockitoBean
     private CryptoOperationRepository repository;
@@ -46,6 +71,7 @@ class CryptoErrorHandlingTest {
 
         mockMvc.perform(
                 post("/api/v1/crypto/encrypt")
+                    .header("Authorization", authorizationHeader())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request)
             )
@@ -76,6 +102,7 @@ class CryptoErrorHandlingTest {
 
         mockMvc.perform(
                 post("/api/v1/crypto/encrypt")
+                    .header("Authorization", authorizationHeader())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request)
             )
@@ -93,6 +120,7 @@ class CryptoErrorHandlingTest {
 
         mockMvc.perform(
                 post("/api/v1/crypto/encrypt")
+                    .header("Authorization", authorizationHeader())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{")
             )
@@ -114,7 +142,7 @@ class CryptoErrorHandlingTest {
         byte[] aad = new byte[0];
 
         byte[] payload = cryptoService.encrypt(
-            key, plaintext, aad
+            1L, key, plaintext, aad
         );
 
         String keyBase64 = Base64.getEncoder()
@@ -133,6 +161,7 @@ class CryptoErrorHandlingTest {
 
         mockMvc.perform(
                 post("/api/v1/crypto/decrypt")
+                    .header("Authorization", authorizationHeader())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request)
             )

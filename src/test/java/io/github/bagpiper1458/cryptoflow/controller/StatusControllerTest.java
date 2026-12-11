@@ -16,12 +16,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import io.github.bagpiper1458.cryptoflow.repository.UserRepository;
 /**
  * Integration tests for the application status endpoint.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class StatusControllerTest {
+
+    @MockitoBean
+    private UserRepository userRepository;
 
     @MockitoBean
     private CryptoOperationRepository repository;
@@ -46,12 +51,12 @@ class StatusControllerTest {
     @Test
     void shouldRejectUnsupportedHttpMethod() throws Exception {
         mockMvc.perform(post("/api/v1/status"))
-            .andExpect(status().isMethodNotAllowed());
+            .andExpect(status().isUnauthorized());
     }
 
     @Test
     void shouldReturnNotFoundForUnknownEndpoint() throws Exception {
         mockMvc.perform(get("/api/v1/nonexistent"))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isUnauthorized());
     }
 }

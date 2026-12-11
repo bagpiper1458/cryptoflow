@@ -1,6 +1,7 @@
 package io.github.bagpiper1458.cryptoflow.controller;
 
 import java.security.GeneralSecurityException;
+import java.security.Principal;
 import java.util.Base64;
 
 import jakarta.validation.Valid;
@@ -124,8 +125,11 @@ public class CryptoController {
     })
     @PostMapping("/encrypt")
     public ResponseEntity<EncryptResponse> encrypt(
-        @Valid @RequestBody EncryptRequest request
+        @Valid @RequestBody EncryptRequest request,
+        Principal principal
     ) throws GeneralSecurityException {
+
+        long userId = Long.parseLong(principal.getName());
 
         byte[] key = CryptoInputDecoder.decodeKey(
             request.keyBase64()
@@ -140,7 +144,7 @@ public class CryptoController {
         );
 
         byte[] payload = cryptoService.encrypt(
-            key, plaintext, aad
+            userId, key, plaintext, aad
         );
 
         String payloadBase64 = Base64.getEncoder()
@@ -222,8 +226,11 @@ public class CryptoController {
     })
     @PostMapping("/decrypt")
     public ResponseEntity<DecryptResponse> decrypt(
-        @Valid @RequestBody DecryptRequest request
+        @Valid @RequestBody DecryptRequest request,
+        Principal principal
     ) throws GeneralSecurityException {
+
+        long userId = Long.parseLong(principal.getName());
 
         byte[] key = CryptoInputDecoder.decodeKey(
             request.keyBase64()
@@ -238,7 +245,7 @@ public class CryptoController {
         );
 
         byte[] plaintext = cryptoService.decrypt(
-            key, payload, aad
+            userId, key, payload, aad
         );
 
         String plaintextBase64 = Base64.getEncoder()

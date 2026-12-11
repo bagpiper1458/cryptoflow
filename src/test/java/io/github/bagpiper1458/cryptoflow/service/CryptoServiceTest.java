@@ -41,11 +41,11 @@ class CryptoServiceTest {
     @Test
     void shouldEncryptAndDecryptPlaintext() throws Exception {
         byte[] payload = cryptoService.encrypt(
-            key, plaintext, aad
+            1L, key, plaintext, aad
         );
 
         byte[] decrypted = cryptoService.decrypt(
-            key, payload, aad
+            1L, key, payload, aad
         );
 
         assertArrayEquals(plaintext, decrypted);
@@ -56,11 +56,11 @@ class CryptoServiceTest {
         byte[] emptyPlaintext = new byte[0];
 
         byte[] payload = cryptoService.encrypt(
-            key, emptyPlaintext, aad
+            1L, key, emptyPlaintext, aad
         );
 
         byte[] decrypted = cryptoService.decrypt(
-            key, payload, aad
+            1L, key, payload, aad
         );
 
         assertEquals(28, payload.length);
@@ -70,21 +70,21 @@ class CryptoServiceTest {
     @Test
     void shouldRejectTamperedPayload() throws Exception {
         byte[] payload = cryptoService.encrypt(
-            key, plaintext, aad
+            1L, key, plaintext, aad
         );
 
         payload[payload.length - 1] ^= 0x01;
 
         assertThrows(
             AEADBadTagException.class,
-            () -> cryptoService.decrypt(key, payload, aad)
+            () -> cryptoService.decrypt(1L, key, payload, aad)
         );
     }
 
     @Test
     void shouldRejectIncorrectAssociatedData() throws Exception {
         byte[] payload = cryptoService.encrypt(
-            key, plaintext, aad
+            1L, key, plaintext, aad
         );
 
         byte[] incorrectAad =
@@ -93,7 +93,7 @@ class CryptoServiceTest {
         assertThrows(
             AEADBadTagException.class,
             () -> cryptoService.decrypt(
-                key, payload, incorrectAad
+                1L, key, payload, incorrectAad
             )
         );
     }
@@ -105,7 +105,7 @@ class CryptoServiceTest {
         assertThrows(
             IllegalArgumentException.class,
             () -> cryptoService.encrypt(
-                invalidKey, plaintext, aad
+                1L, invalidKey, plaintext, aad
             )
         );
     }

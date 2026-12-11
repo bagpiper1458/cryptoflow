@@ -27,39 +27,60 @@ public class CryptoService {
     }
 
     public byte[] encrypt(
+            long userId,
             byte[] key,
             byte[] plaintext,
-            byte[] aad) throws GeneralSecurityException {
+            byte[] aad)
+            throws GeneralSecurityException {
+
+        validateUserId(userId);
 
         byte[] payload = aesGcmCipher.encrypt(
             key, plaintext, aad
         );
 
-        recordOperation(OperationType.ENCRYPT);
+        recordOperation(userId, OperationType.ENCRYPT);
 
         return payload;
     }
 
     public byte[] decrypt(
+            long userId,
             byte[] key,
             byte[] payload,
-            byte[] aad) throws GeneralSecurityException {
+            byte[] aad)
+            throws GeneralSecurityException {
+
+        validateUserId(userId);
 
         byte[] plaintext = aesGcmCipher.decrypt(
             key, payload, aad
         );
 
-        recordOperation(OperationType.DECRYPT);
+        recordOperation(userId, OperationType.DECRYPT);
 
         return plaintext;
     }
 
-    private void recordOperation(OperationType operationType) {
-        CryptoOperation operation = new CryptoOperation(
-            operationType,
-            LocalDateTime.now(ZoneOffset.UTC)
-        );
+    private void recordOperation(
+            long userId,
+            OperationType operationType) {
 
-        repository.save(operation);
+        repository.save(
+            new CryptoOperation(
+                userId,
+                operationType,
+                LocalDateTime.now(ZoneOffset.UTC)
+            )
+        );
+    }
+
+    private void validateUserId(long userId) {
+
+        if (userId <= 0) {
+            throw new IllegalArgumentException(
+                "userId must be positive"
+            );
+        }
     }
 }

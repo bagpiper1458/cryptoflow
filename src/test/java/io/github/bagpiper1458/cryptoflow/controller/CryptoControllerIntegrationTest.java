@@ -30,12 +30,36 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+
+import io.github.bagpiper1458.cryptoflow.repository.UserRepository;
+import io.github.bagpiper1458.cryptoflow.security.JwtTokenService;
+
+import org.junit.jupiter.api.BeforeEach;
+
+import static org.mockito.Mockito.when;
 /**
  * Integration tests for the complete cryptographic API workflow.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class CryptoControllerIntegrationTest {
+
+    @BeforeEach
+    void setUpAuthenticatedUser() {
+        when(userRepository.existsById(1L))
+            .thenReturn(true);
+    }
+
+    @Autowired
+    private JwtTokenService jwtTokenService;
+
+    private String authorizationHeader() {
+        return "Bearer " +
+            jwtTokenService.generateAccessToken(1L);
+    }
+
+    @MockitoBean
+    private UserRepository userRepository;
 
     @MockitoBean
     private CryptoOperationRepository repository;
@@ -104,6 +128,7 @@ class CryptoControllerIntegrationTest {
 
         return mockMvc.perform(
             post(ENCRYPT_URL)
+                .header("Authorization", authorizationHeader())
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON)
                 .content(encryptRequest(key, plaintext, aad))
@@ -118,6 +143,7 @@ class CryptoControllerIntegrationTest {
 
         return mockMvc.perform(
             post(DECRYPT_URL)
+                .header("Authorization", authorizationHeader())
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON)
                 .content(decryptRequest(key, payload, aad))
@@ -357,6 +383,7 @@ class CryptoControllerIntegrationTest {
 
         mockMvc.perform(
                 post(ENCRYPT_URL)
+                    .header("Authorization", authorizationHeader())
                     .contentType(MediaType.TEXT_PLAIN)
                     .content("invalid request")
             )
@@ -366,7 +393,10 @@ class CryptoControllerIntegrationTest {
     @Test
     void shouldRejectUnsupportedHttpMethod() throws Exception {
 
-        mockMvc.perform(get(ENCRYPT_URL))
+        mockMvc.perform(
+                get(ENCRYPT_URL)
+                    .header("Authorization", authorizationHeader())
+            )
             .andExpect(status().isMethodNotAllowed());
     }
 
@@ -380,7 +410,8 @@ class CryptoControllerIntegrationTest {
             ));
 
         mockMvc.perform(
-            post("/api/v1/crypto/encrypt")
+            post(ENCRYPT_URL)
+                .header("Authorization", authorizationHeader())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                     {

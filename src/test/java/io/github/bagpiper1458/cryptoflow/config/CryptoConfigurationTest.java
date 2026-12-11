@@ -15,12 +15,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import io.github.bagpiper1458.cryptoflow.repository.UserRepository;
 /**
  * Verifies Spring bean registration and dependency injection
  * for cryptographic components.
  */
 @SpringBootTest
 class CryptoConfigurationTest {
+
+    @MockitoBean
+    private UserRepository userRepository;
 
     @MockitoBean
     private CryptoOperationRepository repository;
@@ -60,7 +65,7 @@ class CryptoConfigurationTest {
         byte[] aad = new byte[0];
 
         byte[] payload = cryptoService.encrypt(
-            key, plaintext, aad
+            1L, key, plaintext, aad
         );
 
         byte[] decrypted = aesGcmCipher.decrypt(
@@ -75,7 +80,7 @@ class CryptoConfigurationTest {
 
         assertArrayEquals(
             plaintext,
-            cryptoService.decrypt(key, corePayload, aad)
+            cryptoService.decrypt(1L, key, corePayload, aad)
         );
     }
 

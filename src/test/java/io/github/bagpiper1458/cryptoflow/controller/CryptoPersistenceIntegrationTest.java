@@ -26,6 +26,15 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import io.github.bagpiper1458.cryptoflow.security.JwtTokenService;
+
+import io.github.bagpiper1458.cryptoflow.entity.User;
+import io.github.bagpiper1458.cryptoflow.repository.UserRepository;
+
+import org.junit.jupiter.api.AfterEach;
+
+import java.util.UUID;
+
 @SpringBootTest(properties = {
     "spring.autoconfigure.exclude=",
     "spring.flyway.enabled=true",
@@ -36,6 +45,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @Import(MariaDbTestConfiguration.class)
 class CryptoPersistenceIntegrationTest {
+
+    @Autowired
+    private UserRepository userRepository;
+
+    private Long userId;
+
+    @Autowired
+    private JwtTokenService jwtTokenService;
+
+    private String authorizationHeader() {
+        return "Bearer " +
+            jwtTokenService.generateAccessToken(userId);
+    }
 
     private static final String KEY =
         "AAECAwQFBgcICQoLDA0ODw==";
@@ -57,6 +79,9 @@ class CryptoPersistenceIntegrationTest {
 
     @BeforeEach
     void setUp() {
+
+        userId = null;
+
         assertEquals(
             "cryptoflow_test",
             jdbcTemplate.queryForObject(
@@ -65,6 +90,36 @@ class CryptoPersistenceIntegrationTest {
         );
 
         repository.deleteAllInBatch();
+
+        User user = userRepository.saveAndFlush(
+            new User(
+                "crypto_test_" +
+                    UUID.randomUUID().toString()
+                        .replace("-", ""),
+                "test-password-hash-placeholder",
+                LocalDateTime.now(ZoneOffset.UTC)
+            )
+        );
+
+        userId = user.getId();
+    }
+
+    @AfterEach
+    void tearDown() {
+
+        if (userId != null) {
+
+            assertEquals(
+                "cryptoflow_test",
+                jdbcTemplate.queryForObject(
+                    "SELECT DATABASE()", String.class
+                )
+            );
+
+            repository.deleteAllInBatch();
+
+            userRepository.deleteById(userId);
+        }
     }
 
     @Test
@@ -82,6 +137,7 @@ class CryptoPersistenceIntegrationTest {
         assertEquals(1, operations.size());
 
         CryptoOperation operation = operations.getFirst();
+        assertEquals(userId, operation.getUserId());
 
         assertNotNull(operation.getId());
 
@@ -107,6 +163,7 @@ class CryptoPersistenceIntegrationTest {
 
         mockMvc.perform(
             post("/api/v1/crypto/decrypt")
+                .header("Authorization", authorizationHeader())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(decryptBody(payload, AAD))
         )
@@ -125,12 +182,21 @@ class CryptoPersistenceIntegrationTest {
             1L,
             repository.countByOperationType(OperationType.DECRYPT)
         );
+
+        assertTrue(
+            repository.findAll()
+                .stream()
+                .allMatch(operation ->
+                    userId.equals(operation.getUserId())
+                )
+        );
     }
 
     @Test
     void shouldNotRecordInvalidEncryptionRequest() throws Exception {
         mockMvc.perform(
             post("/api/v1/crypto/encrypt")
+                .header("Authorization", authorizationHeader())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                     {
@@ -151,6 +217,7 @@ class CryptoPersistenceIntegrationTest {
 
         mockMvc.perform(
             post("/api/v1/crypto/decrypt")
+                .header("Authorization", authorizationHeader())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(decryptBody(payload, "d3JvbmctYWFk"))
         )
@@ -166,9 +233,41 @@ class CryptoPersistenceIntegrationTest {
         );
     }
 
+    @Test
+    void shouldNotRecordOperationForNonexistentUser()
+            throws Exception {
+
+        long nonexistentUserId = Long.MAX_VALUE;
+
+        assertFalse(
+            userRepository.existsById(nonexistentUserId)
+        );
+
+        String token = jwtTokenService.generateAccessToken(
+            nonexistentUserId
+        );
+
+        mockMvc.perform(
+            post("/api/v1/crypto/encrypt")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                        "keyBase64": "%s",
+                        "plaintextBase64": "%s",
+                        "aadBase64": "%s"
+                    }
+                    """.formatted(KEY, PLAINTEXT, AAD))
+        )
+            .andExpect(status().isUnauthorized());
+
+        assertEquals(0L, repository.count());
+    }
+
     private String encrypt() throws Exception {
         String response = mockMvc.perform(
             post("/api/v1/crypto/encrypt")
+                .header("Authorization", authorizationHeader())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                     {
