@@ -14,6 +14,8 @@ and a reproducible performance benchmarking suite.
 A Spring Boot backend exposes versioned REST APIs for application status
 and JCA-based authenticated encryption and decryption, with input
 validation, dependency injection, and centralized error handling.
+MariaDB persistence records successful cryptographic operation metadata
+using Spring Data JPA, Hibernate, and versioned Flyway migrations.
 
 The project focuses on:
 
@@ -41,10 +43,12 @@ have been implemented and evaluated:
 Phase 3 (Backend Engineering) is in progress. Spring Boot 4.2.0,
 embedded Tomcat, the cryptographic service layer, and three REST
 endpoints have been implemented. The current baseline includes
-184 passing automated tests and 36 previously completed JMH
+195 passing automated tests and 36 previously completed JMH
 benchmark configurations. OpenAPI 3.1 documentation and interactive
-Swagger UI have been integrated. The next planned milestone is MariaDB
-persistence, followed by database migrations and access control.
+Swagger UI have been integrated. MariaDB, Spring Data JPA, Flyway,
+and Testcontainers now support operation metadata persistence and
+real-database integration testing. The next milestone is authentication
+and authorization with Spring Security.
 The backend is intended for local development and testing only.
 
 ## Implemented Features
@@ -192,6 +196,23 @@ health check. The encryption APIs accept caller-supplied test keys;
 key management, authentication, TLS, and deployment safeguards remain
 future work.
 
+### MariaDB Persistence and Database Migration
+
+- MariaDB 11.4 LTS local development service managed by Docker Compose.
+- Loopback-only published database port and named persistent volume.
+- Dedicated non-root development database account and ignored `.env` file.
+- Spring Data JPA repository, Hibernate ORM, MariaDB Connector/J, and HikariCP.
+- Versioned Flyway SQL migration and Hibernate schema validation.
+- Successful encryption/decryption operation metadata stored with UTC timestamps.
+- Failed validation and authentication failures do not create operation records.
+- Handled persistence failures return the existing generic HTTP 500 error contract.
+- Isolated MariaDB integration tests using Testcontainers and Spring Boot service connections.
+
+Only operation IDs, types, and timestamps are persisted. No keys,
+plaintext, ciphertext, nonce, authentication tag, or AAD are stored by
+this persistence path. User ownership and operation-history endpoints
+are deferred until authentication and authorization are implemented.
+
 ## Software Architecture
 
 The matrix multiplication module separates algorithm selection,
@@ -250,13 +271,20 @@ Embedded Tomcat / Spring MVC DispatcherServlet
             v
         CryptoService (@Service)
             |  constructor injection
-            v
-        AesGcmCipher (registered by CryptoConfiguration)
+            +-- AesGcmCipher (registered by CryptoConfiguration)
+            |       |
+            |       v
+            |   JCA AES/GCM/NoPadding
             |
-            v
-        JCA AES/GCM/NoPadding
+            +-- On cryptographic success: CryptoOperationRepository
+                    |
+                    v
+                Hibernate / HikariCP / MariaDB Connector/J
+                    |
+                    v
+                MariaDB (operation metadata)
 
-Handled crypto exceptions --> GlobalExceptionHandler --> ApiErrorResponse
+Handled crypto and persistence exceptions --> GlobalExceptionHandler --> ApiErrorResponse
 Responses --> Jackson JSON serialization / HTTP response
 ```
 
@@ -284,6 +312,36 @@ Springdoc derives API paths, schemas, and Bean Validation constraints
 from the application. Explicit Swagger annotations describe operation
 semantics, decoded binary size limits, error responses, and examples.
 Documentation annotations do not replace runtime validation.
+
+### Persistence Architecture
+
+```text
+Spring Boot startup
+    |
+    v
+Flyway --> versioned SQL migrations --> MariaDB
+    |
+    v
+Hibernate schema validation --> JPA repository ready
+```
+
+| Table | Column | Type / Constraint |
+|---|---|---|
+| `crypto_operations` | `id` | BIGINT, primary key, auto-increment |
+| `crypto_operations` | `operation_type` | VARCHAR(16), NOT NULL, CHECK (ENCRYPT / DECRYPT) |
+| `crypto_operations` | `created_at` | DATETIME(6), NOT NULL, UTC by application convention |
+| `flyway_schema_history` | — | Flyway-managed migration history |
+
+`V1__create_crypto_operations.sql` defines the initial application
+schema. Flyway owns schema changes; Hibernate uses `ddl-auto=validate`.
+The operation timestamp is generated in UTC by the service and truncated
+to microsecond precision by the entity. DATETIME itself has no time zone.
+
+The service writes a record after a successful AES-GCM operation, using
+Spring Data JPA's repository transaction. A handled database/transaction
+failure produces a generic HTTP 500 rather than returning the crypto result.
+This is operation metadata, not an exactly-once request ledger or a complete
+audit log: a database commit and delivery of an HTTP response are not atomic.
 
 ### Engineering Principles
 
@@ -318,6 +376,9 @@ and regression testing through automated verification.
 - Web MVC slice testing with Mockito and interaction verification.
 - API error mapping, binary round trips, and boundary validation.
 - Generated OpenAPI contract checks and executable documentation examples.
+- Real MariaDB integration testing with Testcontainers and Flyway.
+- Repository CRUD, derived query, rollback, and constraint verification.
+- API-to-database integration testing and simulated persistence failure mapping.
 
 ### Verification Results
 
@@ -349,12 +410,15 @@ and regression testing through automated verification.
 | Crypto Configuration Integration Tests | 2 |
 | Crypto Input Decoder Tests | 12 |
 | Crypto Error Handling Integration Tests | 4 |
-| Crypto Controller Integration Tests | 12 |
+| Crypto Controller Integration Tests | 13 |
 | Crypto Controller Mockito Tests | 4 |
 | OpenAPI Documentation Tests | 8 |
-| **Total** | **184** |
+| Crypto Operation Repository Tests | 6 |
+| Crypto Persistence Integration Tests | 4 |
+| **Total** | **195** |
 
-All 184 automated tests pass in the reported local test run.
+All 195 automated tests pass in the reported local test run
+(0 failures, 0 errors, 0 skipped).
 
 Additional verification includes:
 
@@ -379,8 +443,16 @@ content encoding, error codes, and examples. They also execute the
 documented fixed decryption example and an encryption/decryption
 round trip using the generated request examples. These tests do not
 constitute full OpenAPI specification conformance testing or browser E2E testing.
-MockMvc does not open a real TCP connection. Dedicated concurrency,
-database integration, load testing, and security auditing remain future work.
+MockMvc does not open a real TCP connection. Six repository tests and
+four API persistence tests use isolated MariaDB Testcontainers with the
+same Flyway migration as the development database. Existing database-independent
+Spring Boot tests use a mock repository; a separate test simulates a database
+failure and verifies HTTP 500 with the existing error contract.
+The test database is named `cryptoflow_test`, and its name is checked before
+clearing test data. The development Compose database is not used by these tests.
+A local manual check also confirmed two ENCRYPT and two DECRYPT records
+in MariaDB. Dedicated concurrency, load testing, and security auditing remain
+future work.
 
 ## Performance Benchmarking
 
@@ -500,7 +572,11 @@ for reproduction commands.
 | JSON Serialization | Jackson |
 | Request Validation | Jakarta Bean Validation, Hibernate Validator |
 | API Documentation | Springdoc OpenAPI 3.2.1, OpenAPI 3.1, Swagger UI |
-| Testing | JUnit Jupiter, Spring Boot Test, MockMvc, Mockito, JsonPath |
+| Database | MariaDB 11.4 LTS (11.4.14 verified locally) |
+| Persistence | Spring Data JPA, Hibernate ORM, MariaDB Connector/J, HikariCP |
+| Database Migration | Flyway 12.11.0 |
+| Local Database Environment | Docker, Docker Compose |
+| Testing | JUnit Jupiter, Spring Boot Test, MockMvc, Mockito, JsonPath, Testcontainers |
 | Performance Benchmarking | JMH 1.37 |
 | Version Control | Git |
 | Repository Hosting | GitHub |
@@ -510,14 +586,11 @@ for reproduction commands.
 | Category | Technology |
 |---|---|
 | Frontend | React, TypeScript |
-| Database | MariaDB |
-| Database Migration | Flyway |
 | Authentication and Authorization | Spring Security |
-| Integration Testing | Testcontainers |
 | Code Coverage | JaCoCo |
 | Build Tool | Maven |
 | CI/CD | GitHub Actions |
-| Containerization | Docker |
+| Application Containerization | Docker |
 | Reverse Proxy | Nginx |
 | Container Orchestration | Kubernetes |
 | Kubernetes Package Management | Helm |
@@ -532,6 +605,10 @@ cryptoflow/
 ├── .mvn/
 ├── src/
 │   ├── main/
+│   │   ├── resources/
+│   │   │   ├── application.properties
+│   │   │   └── db/migration/
+│   │   │       └── V1__create_crypto_operations.sql
 │   │   └── java/
 │   │       └── io/github/bagpiper1458/cryptoflow/
 │   │           ├── CryptoFlowApplication.java
@@ -551,6 +628,11 @@ cryptoflow/
 │   │           │   │   └── DecryptResponse.java
 │   │           │   └── error/
 │   │           │       └── ApiErrorResponse.java
+│   │           ├── entity/
+│   │           │   ├── CryptoOperation.java
+│   │           │   └── OperationType.java
+│   │           ├── repository/
+│   │           │   └── CryptoOperationRepository.java
 │   │           ├── exception/
 │   │           │   ├── InvalidCryptoInputException.java
 │   │           │   └── GlobalExceptionHandler.java
@@ -576,17 +658,23 @@ cryptoflow/
 │   │               └── gcm/
 │   │                   └── AesGcmCipher.java
 │   ├── test/
+│   │   ├── resources/
+│   │   │   └── application.properties
 │   │   └── java/
 │   │       └── io/github/bagpiper1458/cryptoflow/
 │   │           ├── MainTest.java
 │   │           ├── config/
-│   │           │   └── CryptoConfigurationTest.java
+│   │           │   ├── CryptoConfigurationTest.java
+│   │           │   └── MariaDbTestConfiguration.java
 │   │           ├── controller/
 │   │           │   ├── StatusControllerTest.java
 │   │           │   ├── CryptoErrorHandlingTest.java
 │   │           │   ├── CryptoControllerIntegrationTest.java
 │   │           │   ├── CryptoControllerMockTest.java
-│   │           │   └── OpenApiDocumentationTest.java
+│   │           │   ├── OpenApiDocumentationTest.java
+│   │           │   └── CryptoPersistenceIntegrationTest.java
+│   │           ├── repository/
+│   │           │   └── CryptoOperationRepositoryTest.java
 │   │           ├── service/
 │   │           │   └── CryptoServiceTest.java
 │   │           ├── validation/
@@ -615,6 +703,8 @@ cryptoflow/
 │   └── results/
 │       ├── matrix-results.json
 │       └── aes-results.json
+├── .env.example
+├── compose.yaml
 ├── .gitattributes
 ├── .gitignore
 ├── mvnw
@@ -674,10 +764,16 @@ cryptoflow/
 - [x] API documentation with OpenAPI and Swagger UI
 - [x] OpenAPI metadata, endpoint and schema documentation
 - [x] Automated OpenAPI contract and executable example tests
-- [ ] MariaDB integration
-- [ ] Database schema design
-- [ ] Database migration with Flyway
+- [x] MariaDB integration
+- [x] Initial operation metadata schema design
+- [x] Database migration with Flyway
+- [x] Spring Data JPA entities and repositories
+- [x] Hibernate schema validation
+- [x] Successful operation metadata persistence
+- [x] Isolated MariaDB repository and API integration tests
+- [x] Persistence failure handling
 - [ ] Authentication and authorization with Spring Security
+- [ ] User accounts and user-owned operation history
 
 ### Phase 4 — Frontend Development
 
@@ -690,8 +786,8 @@ cryptoflow/
 
 ### Phase 5 — Testing Infrastructure and CI/CD
 
-- [ ] Backend unit testing with JUnit and Mockito
-- [ ] Integration testing with Testcontainers
+- [x] Backend unit testing with JUnit and Mockito
+- [x] MariaDB integration testing with Testcontainers
 - [ ] Code coverage reporting with JaCoCo
 - [ ] GitHub Actions CI pipeline
 - [ ] Automated build and test verification
@@ -710,7 +806,8 @@ cryptoflow/
 ### Phase 7 — Cloud-native Deployment
 
 - [ ] Docker containerization
-- [ ] Docker Compose development environment
+- [x] Docker Compose local database environment
+- [ ] Docker Compose full application environment
 - [ ] Nginx reverse proxy
 - [ ] Kubernetes deployment
 - [ ] Helm charts
@@ -733,6 +830,8 @@ cryptoflow/
 
 - JDK 21
 - Git
+- Running Docker Engine (Docker Desktop with Linux containers on Windows)
+- Docker Compose for the local development database
 
 Maven does not need to be installed separately because
 the project includes Maven Wrapper.
@@ -744,7 +843,57 @@ git clone https://github.com/bagpiper1458/cryptoflow.git
 cd cryptoflow
 ```
 
+### Start the Local Database
+
+Create a local `.env` file with two distinct development-only passwords.
+Do not commit `.env`. The `.env.example` file documents the required variables.
+
+Windows (PowerShell):
+
+```powershell
+if (-not (Test-Path .env)) {
+    @(
+        "MARIADB_PASSWORD=$([guid]::NewGuid().ToString('N'))"
+        "MARIADB_ROOT_PASSWORD=$([guid]::NewGuid().ToString('N'))"
+    ) | Set-Content -Path .env -Encoding ascii
+}
+```
+
+Linux / macOS (requires OpenSSL for this example):
+
+```bash
+if [ ! -f .env ]; then
+    (umask 077; printf 'MARIADB_PASSWORD=%s\nMARIADB_ROOT_PASSWORD=%s\n' \
+        "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env)
+fi
+```
+
+Alternatively, copy `.env.example` to `.env` and fill both values
+with distinct local-only passwords. The generated hexadecimal format above
+avoids quoting or shell expansion issues.
+
+```bash
+docker compose config --quiet
+docker compose up -d
+docker compose ps
+```
+
+Wait until the MariaDB service is healthy. The Compose service publishes
+`127.0.0.1:3306` and stores data in the named `mariadb-data` volume.
+The application database and non-root user are both named `cryptoflow`.
+
+Use `docker compose stop` to stop the database, or `docker compose down`
+to remove its container and network while retaining the named volume.
+**Do not use `docker compose down -v` unless you intend to delete all local
+database data.** Initial database passwords are set when the data directory
+is initialized; changing `.env` does not automatically rotate existing credentials.
+
 ### Build and Test
+
+Keep Docker Engine running for the full test suite, including benchmark-profile
+verification. Testcontainers starts its own temporary MariaDB containers and
+uses dynamically allocated ports. The Compose development database and its
+password are not required for the tests.
 
 #### Windows (PowerShell)
 
@@ -774,17 +923,34 @@ cd cryptoflow
 
 ### Run the Spring Boot Application
 
-After a successful regular build, run the executable application JAR:
+After a successful regular build, ensure the Compose database is healthy.
+Docker Compose reads `.env` automatically, but a Java process launched on the
+host does not. Load the application database password into the same shell
+that will launch Spring Boot (do not print the value).
 
-```bash
+Windows (PowerShell, for the generated `.env` format):
+
+```powershell
+$env:MARIADB_PASSWORD = (Get-Content .env | Where-Object { $_ -match '^MARIADB_PASSWORD=' }) -replace '^MARIADB_PASSWORD=', ''
 java -jar target/cryptoflow-0.1.0-SNAPSHOT-app.jar --server.address=127.0.0.1
 ```
+
+Linux / macOS (for the generated `.env` format):
+
+```bash
+export MARIADB_PASSWORD="$(sed -n 's/^MARIADB_PASSWORD=//p' .env)"
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-app.jar --server.address=127.0.0.1
+```
+
+On startup, Flyway applies pending migrations and Hibernate validates
+entity mappings against the schema. A reachable database and valid credentials
+are required for normal application startup.
 
 The embedded HTTP server starts on port 8080 by default. The command
 above binds it to the loopback interface for local testing.
 Keep this terminal running and open a second terminal for requests.
 
-Alternatively, start the application through Maven:
+Alternatively, after loading the database password into the shell, start the application through Maven:
 
 Windows (PowerShell):
 
@@ -797,6 +963,33 @@ Linux / macOS:
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
 ```
+
+### Inspect Local Database Persistence
+
+After making successful local crypto API requests, inspect the metadata:
+
+```bash
+docker compose exec mariadb mariadb -u cryptoflow -p cryptoflow
+```
+
+Enter the application database password when prompted. Run the following
+inside the MariaDB client, not in the host PowerShell or shell:
+
+```sql
+SHOW TABLES;
+SELECT version, description, success FROM flyway_schema_history;
+SELECT id, operation_type, created_at FROM crypto_operations ORDER BY id;
+SELECT operation_type, COUNT(*) AS total
+FROM crypto_operations
+GROUP BY operation_type;
+EXIT;
+```
+
+A successful encryption/decryption round trip adds one ENCRYPT and one
+DECRYPT record. Failed authentication or invalid requests should not add
+records. Timestamps are UTC; existing records may remain from earlier runs.
+Do not edit an already applied migration to change the schema: add a new
+versioned migration instead.
 
 ### Interactive API Documentation
 
@@ -987,7 +1180,7 @@ Handled cryptographic API failures use a consistent JSON object:
 | 400 | `VALIDATION_FAILED` | Required field or encoded length violation |
 | 400 | `MALFORMED_REQUEST` | Unreadable request body |
 | 400 | `DECRYPTION_FAILED` | Authentication failure |
-| 500 | `CRYPTO_OPERATION_FAILED` | Other checked cryptographic failures |
+| 500 | `CRYPTO_OPERATION_FAILED` | Other checked cryptographic failures or handled persistence/transaction failures |
 
 These responses use fixed messages and `Cache-Control: no-store`.
 They do not include rejected values or internal exception details.
@@ -1023,6 +1216,7 @@ Expected output: `Hello, CryptoFlow!`
 
 The regular build does not enable the benchmark profile.
 Use a clean profile build to compile and package the JMH benchmarks.
+Keep Docker Engine running during the profile build for Testcontainers tests.
 The archived performance results predate Spring Boot integration;
 they are not new backend performance measurements.
 
@@ -1120,6 +1314,14 @@ DTO `toString()` methods. Do not log request or response bodies, and
 do not expose the current service to untrusted networks. Interactive
 API documentation is also intended for local development only; review
 its access controls before any deployment.
+
+The database persistence path stores operation type and UTC timestamp only,
+not cryptographic inputs or outputs. This metadata is not a complete audit
+trail and may still reveal usage patterns. The Compose database credentials
+are local development secrets stored in a Git-ignored `.env` file, not a
+production secret-management solution. Docker port binding is loopback-only;
+production database access, least-privilege grants, backups, and retention
+policies require separate design.
 
 Production deployment requires additional safeguards,
 including:

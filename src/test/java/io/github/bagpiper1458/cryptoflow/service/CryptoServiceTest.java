@@ -11,6 +11,9 @@ import io.github.bagpiper1458.cryptoflow.crypto.gcm.AesGcmCipher;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
+
+import static org.mockito.Mockito.mock;
 /**
  * Tests cryptographic service behavior without starting Spring.
  */
@@ -27,9 +30,12 @@ class CryptoServiceTest {
     private final byte[] aad =
         "cryptoflow-test".getBytes(StandardCharsets.UTF_8);
 
+    private final CryptoOperationRepository repository =
+        mock(CryptoOperationRepository.class);
+
     @BeforeEach
     void setUp() {
-        cryptoService = new CryptoService(new AesGcmCipher());
+        cryptoService =new CryptoService(new AesGcmCipher(), repository);
     }
 
     @Test

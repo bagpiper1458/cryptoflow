@@ -14,12 +14,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 /**
  * Integration tests for the application status endpoint.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class StatusControllerTest {
+
+    @MockitoBean
+    private CryptoOperationRepository repository;
 
     @Autowired
     private MockMvc mockMvc;

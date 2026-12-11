@@ -21,12 +21,24 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import io.github.bagpiper1458.cryptoflow.entity.CryptoOperation;
+import org.springframework.dao.DataAccessResourceFailureException;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 /**
  * Integration tests for the complete cryptographic API workflow.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class CryptoControllerIntegrationTest {
+
+    @MockitoBean
+    private CryptoOperationRepository repository;
 
     private static final String ENCRYPT_URL =
         "/api/v1/crypto/encrypt";
@@ -356,5 +368,33 @@ class CryptoControllerIntegrationTest {
 
         mockMvc.perform(get(ENCRYPT_URL))
             .andExpect(status().isMethodNotAllowed());
+    }
+
+    @Test
+    void shouldReturnInternalServerErrorWhenPersistenceFails()
+            throws Exception {
+
+        when(repository.save(any(CryptoOperation.class)))
+            .thenThrow(new DataAccessResourceFailureException(
+                "Simulated database failure"
+            ));
+
+        mockMvc.perform(
+            post("/api/v1/crypto/encrypt")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                        "keyBase64": "AAECAwQFBgcICQoLDA0ODw==",
+                        "plaintextBase64": "SGVsbG8=",
+                        "aadBase64": ""
+                    }
+                    """)
+        )
+            .andExpect(status().isInternalServerError())
+            .andExpect(jsonPath("$.code")
+                .value("CRYPTO_OPERATION_FAILED"))
+            .andExpect(header().string(
+                "Cache-Control", "no-store"
+            ));
     }
 }
