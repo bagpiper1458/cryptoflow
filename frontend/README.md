@@ -49,14 +49,21 @@ src/
 │   ├── crypto.ts
 │   └── user.ts
 ├── components/       # Reusable UI components
+│   ├── AuthForm.tsx
 │   ├── BackendStatus.tsx
 │   └── PagePlaceholder.tsx
+├── contexts/         # In-memory authentication session
+│   ├── AuthContext.ts
+│   └── AuthProvider.tsx
+├── hooks/
+│   └── useAuth.ts
 ├── layouts/          # Shared navigation and page shell
 │   └── AppLayout.tsx
 ├── pages/            # Route-specific page components
 ├── routes/
-│   └── AppRoutes.tsx
-├── App.tsx           # BrowserRouter and application composition
+│   ├── AppRoutes.tsx
+│   └── ProtectedRoute.tsx
+├── App.tsx           # BrowserRouter and AuthProvider composition
 ├── index.css         # Tailwind CSS and design tokens
 └── main.tsx          # React entry point
 ```
@@ -67,11 +74,11 @@ Lucide React supplies SVG icons.
 
 ## Routes
 
-| Path | Page | Current status | Intended access |
+| Path | Page | Current status | Access |
 |---|---|---|---|
 | `/` | Home | Landing page with backend status | Public |
-| `/login` | Login | Placeholder | Public |
-| `/register` | Register | Placeholder | Public |
+| `/login` | Login | Functional form | Public; authenticated redirect implemented |
+| `/register` | Register | Functional form | Public; authenticated redirect implemented |
 | `/dashboard` | Dashboard | Placeholder | Authenticated |
 | `/encrypt` | Encryption | Placeholder | Authenticated |
 | `/decrypt` | Decryption | Placeholder | Authenticated |
@@ -79,7 +86,7 @@ Lucide React supplies SVG icons.
 | `/benchmarks` | Performance Benchmarks | Placeholder | Public |
 | `*` | Not Found | Client-side 404 page | Public |
 
-All frontend routes are currently accessible without login. Authentication and protected route enforcement are planned. The homepage requests the public backend status; backend authorization remains independent of frontend navigation.
+Protected routes redirect unauthenticated users to login. Login and registration implement authenticated redirects to the dashboard (manual verification pending). The homepage requests the public backend status; backend authorization remains independent of frontend navigation.
 Production hosting must support SPA history fallback for frontend routes while preserving backend API routing.
 
 ## Backend API Integration
@@ -97,9 +104,28 @@ The shared Axios instance uses `/api/v1`, a 10-second timeout, and an `Accept: a
 | GET | `/crypto/operations` | `getOperationHistory` | Bearer |
 | GET | `/crypto/statistics` | `getOperationStatistics` | Bearer |
 
-The five protected wrappers accept a token explicitly. Authentication state, token lifecycle, and protected routes remain future work. The other wrappers are not yet connected to feature pages. TypeScript types do not validate runtime response bodies. `normalizeApiError` normalizes backend JSON errors, HTTP failures, network failures and timeouts. Never log credentials, tokens or cryptographic inputs.
+The five protected wrappers accept a token explicitly. The authentication provider manages the session and handles current-token 401 responses. Status, registration, login, and profile wrappers are connected to the UI. The remaining four wrappers await feature page integration. TypeScript types do not validate runtime response bodies. `normalizeApiError` normalizes backend JSON errors, HTTP failures, network failures and timeouts. Never log credentials, tokens or cryptographic inputs.
 
 The homepage checks application liveness on mount and on manual retry, and aborts outstanding status requests during cleanup. It does not continuously poll or check database readiness.
+
+## Authentication
+
+- Registration and login forms with client-side validation and backend error feedback.
+- React authentication context, provider, and `useAuth` hook.
+- In-memory JWT session and user profile loaded through `GET /api/v1/users/me` after login.
+- Protected routes for dashboard, encryption, decryption, and history; public home and benchmarks.
+- Authentication-aware navigation, logout, and landing-page action.
+- Session expiry timer with focus and visibility checks; Axios response interceptor clears a session only when HTTP 401 rejects its current bearer token.
+- No access token or password persistence in local or session storage by the application.
+
+Reloading the SPA requires signing in again. Logout clears only the frontend session; it does not revoke server-issued tokens. There is no refresh token flow. In-memory storage limits persistence but does not prevent XSS. Frontend route guards are a user-interface control; Spring Security independently enforces API authorization.
+
+Registration requires a username of 3–64 ASCII letters, digits, or underscores,
+a password of at least 15 Unicode code points and at most 72 UTF-8 bytes,
+and matching confirmation. The frontend rejects null characters in registration
+passwords. The backend remains authoritative for validation and credentials.
+Sign-in retrieves the user profile before establishing a session and redirects
+to the dashboard. The expiry deadline uses the login response `expiresIn`.
 
 ## Build and Verification
 
@@ -122,6 +148,27 @@ Invoke-RestMethod -Uri "http://127.0.0.1:5173/api/v1/status" -Method Get
 
 Verify `CryptoFlow` / `UP`, the connected status in the browser, and HTTP 200 in DevTools Network. Stop Spring Boot only and click the refresh status button to verify the error state; restart Spring Boot and retry to verify recovery. A failed proxy request may return HTTP 500 rather than a network error. These checks should be confirmed before merging; the API wrappers alone do not establish end-to-end verification of all endpoints.
 
+### Authentication verification
+
+| Check | Reported result |
+|---|---|
+| Authentication manual checks | 18/19 passed; one pending |
+| Unauthenticated access | 4/4 passed |
+| Registration | 4/4 passed |
+| Login and authenticated navigation | 4/5 passed |
+| Logout and browser storage | 4/4 passed |
+| Simulated session expiry and rejected-token HTTP 401 | 2/2 passed |
+| Temporary test code removal and normal login | Reported successful |
+| Final authentication production build and ESLint | Pending final verification |
+
+The outstanding check is redirecting authenticated users away from login and registration during in-app navigation; it is planned for automated frontend tests. Direct URL entry or reload resets the in-memory session and is not a valid way to test that redirect. The expiry check temporarily shortened the frontend session deadline; it did not wait for actual server-side JWT expiry. The HTTP 401 check used an intentionally invalid current session token against the real backend. Temporary test code was removed and normal login was reported successful.
+
+With both services running, register a local test account, sign in, and use
+in-app navigation. Check registration HTTP 201, duplicate registration HTTP 409,
+invalid credentials HTTP 401, and login/profile HTTP 200 in DevTools Network.
+Check logout, reload, and the absence of application credentials in Local Storage
+and Session Storage. Do not share or log request bodies, passwords, or JWTs.
+
 ## Development Status
 
 - [x] React and TypeScript initialization
@@ -134,7 +181,11 @@ Verify `CryptoFlow` / `UP`, the connected status in the browser, and HTTP 200 in
 - [x] Backend API client, typed wrappers and Vite proxy
 - [x] Backend status component and shared error normalization
 - [ ] Final status and recovery acceptance checks
-- [ ] JWT authentication and protected routes
+- [x] JWT authentication and protected routes
+- [x] Registration, login, profile retrieval, and logout
+- [x] Authentication-aware navigation and session expiry/401 handling
+- [x] 18 manual authentication checks passed
+- [ ] Authenticated login/register redirect test and final authentication build/lint
 - [ ] User dashboard
 - [ ] Encryption and decryption interface
 - [ ] Operation history and pagination

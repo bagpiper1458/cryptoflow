@@ -1,12 +1,5 @@
-import { UserPlus } from 'lucide-react'
-import PagePlaceholder from '../components/PagePlaceholder'
+import AuthForm from '../components/AuthForm'
 
 export default function RegisterPage() {
-  return (
-    <PagePlaceholder
-      title="Register"
-      description="Create your CryptoFlow account."
-      icon={UserPlus}
-    />
-  )
+  return <AuthForm mode="register" />
 }
