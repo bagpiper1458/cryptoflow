@@ -17,6 +17,8 @@ user profiles, paginated operation history, and personal statistics.
 Spring Security provides stateless JWT authentication and authorization.
 MariaDB persistence stores user accounts and successful operation metadata
 using Spring Data JPA, Hibernate, and versioned Flyway migrations.
+A React and TypeScript frontend has been initialized in the same
+repository, with Vite for development and production builds.
 
 The project focuses on:
 
@@ -41,7 +43,7 @@ have been implemented and evaluated:
 - JMH performance and memory allocation benchmarking.
 - Fixed-matrix repeated evaluation and preparation amortization analysis.
 
-Phase 3 (Backend Engineering) is in its final verification stage.
+Phase 3 (Backend Engineering) is complete for the initial product scope.
 The eight REST endpoints, Spring Security, BCrypt password hashing,
 JWT authentication, user-owned operation metadata, personal queries,
 and interactive OpenAPI 3.1 documentation are implemented.
@@ -50,9 +52,16 @@ errors, or skipped tests), including real MariaDB integration tests,
 security tests, and OpenAPI contract checks. Swagger UI manual acceptance
 and post-security JMH smoke checks have been reported successful.
 The 36 previously completed JMH benchmark configurations remain the
-reference performance results. The next milestone is final backend
-verification before React and TypeScript frontend development.
-The backend is intended for local development and testing only.
+reference performance results. The backend has been merged into `main`
+and post-merge verification has been reported successful.
+
+Phase 4 (Frontend Development) is in progress. The React and TypeScript
+application has been initialized under `frontend/`. The initial CryptoFlow
+page renders locally, and TypeScript compilation, the Vite production build,
+and ESLint checks pass. Routing, backend API integration, authentication
+and dashboard features are the next milestones. The frontend currently
+displays a static initialization page, not live backend health or data.
+The application is intended for local development and testing only.
 
 ## Implemented Features
 
@@ -243,6 +252,17 @@ Tokens are signed, not encrypted. Authentication is distinct from AES-GCM
 message authentication. No refresh tokens, server-side token revocation,
 role administration, or production login rate limiting are implemented.
 
+### React Frontend Initialization
+
+- React 19 and TypeScript 6 application scaffolded with Vite 8.
+- Independent npm build environment under `frontend/` in the same repository as the Java backend.
+- ESLint configuration and committed dependency lockfile for reproducible installs.
+- Initial CryptoFlow landing page with responsive typography and custom styling.
+- Local browser rendering, TypeScript compilation, production build, and lint verification.
+- Generated dependencies and build output excluded from version control.
+
+The frontend does not yet call backend APIs or manage JWTs.
+
 ## Software Architecture
 
 The matrix multiplication module separates algorithm selection,
@@ -288,7 +308,7 @@ working buffers.
 ### Backend Request Flow
 
 ```text
-HTTP Client (Swagger UI / future React frontend)
+HTTP Client (Swagger UI; React integration planned)
     |
     v
 Embedded Tomcat / Spring Security Filter Chain
@@ -516,6 +536,19 @@ are not new formal performance measurements. Dedicated concurrency testing,
 load testing, automated browser E2E testing and security auditing remain
 future work.
 
+### Frontend Initialization Verification
+
+| Check | Reported Result |
+|---|---|
+| Local development server and browser rendering | Passed |
+| TypeScript compilation and Vite production build | Passed |
+| ESLint | Passed |
+| Git ignore rules for `node_modules/` and `dist/` | Verified |
+
+The 251 backend tests are unchanged. Frontend automated unit, integration,
+and browser end-to-end tests remain planned; build and lint checks are not
+substitutes for these tests.
+
 ## Performance Benchmarking
 
 CryptoFlow uses Java Microbenchmark Harness (JMH) to measure
@@ -626,7 +659,12 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| Programming Language | Java 21 |
+| Backend Language | Java 21 |
+| Frontend Language | TypeScript 6.0.3 |
+| Frontend | React 19.3.1, React DOM 19.3.1 |
+| Frontend Build Tool | Vite 8.4.2 |
+| Frontend Toolchain | Node.js 26.15.0, npm 11.21.3 |
+| Frontend Linting | ESLint 10.17.0 |
 | Build Tool | Maven |
 | Build Reproducibility | Maven Wrapper |
 | Backend | Spring Boot 4.2.0, Spring MVC |
@@ -648,9 +686,12 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| Frontend | React, TypeScript |
+| Frontend Routing | React Router |
+| HTTP Client | Axios |
+| UI Styling | Tailwind CSS |
+| Charts and Icons | Recharts, Lucide React |
+| Frontend Testing | Vitest, React Testing Library |
 | Code Coverage | JaCoCo |
-| Build Tool | Maven |
 | CI/CD | GitHub Actions |
 | Application Containerization | Docker |
 | Reverse Proxy | Nginx |
@@ -664,6 +705,22 @@ for reproduction commands.
 
 ```text
 cryptoflow/
+├── frontend/
+│   ├── src/
+│   │   ├── App.tsx
+│   │   ├── App.css
+│   │   ├── index.css
+│   │   └── main.tsx
+│   ├── .gitignore
+│   ├── index.html
+│   ├── package.json
+│   ├── package-lock.json
+│   ├── vite.config.ts
+│   ├── eslint.config.js
+│   ├── tsconfig.json
+│   ├── tsconfig.app.json
+│   ├── tsconfig.node.json
+│   └── README.md
 ├── .mvn/
 ├── src/
 │   ├── main/
@@ -873,17 +930,21 @@ cryptoflow/
 - [x] Personal profile, paginated history, and statistics APIs
 - [x] User isolation and security integration testing
 - [x] Security error handling and Swagger bearer authentication
-- [ ] Final backend verification and release preparation
+- [x] Final backend verification for local development
 
 ### Phase 4 — Frontend Development
 
-- [ ] React and TypeScript project initialization
+- [x] React and TypeScript project initialization
+- [x] Vite development server and initial CryptoFlow page
+- [x] Dependency lockfile, production build, and ESLint verification
+- [ ] Frontend architecture and routing
 - [ ] Encryption and decryption interface
 - [ ] Algorithm benchmarking dashboard
 - [ ] Backend API integration
 - [ ] Authentication interface
 - [ ] Personal profile, history, pagination, and statistics dashboard
 - [ ] Error handling and loading states
+- [ ] Frontend automated testing
 
 ### Phase 5 — Testing Infrastructure and CI/CD
 
@@ -933,6 +994,7 @@ cryptoflow/
 - Git
 - Running Docker Engine (Docker Desktop with Linux containers on Windows)
 - Docker Compose for the local development database
+- Node.js 26 and npm 11 (for the frontend; locally verified versions above)
 
 Maven does not need to be installed separately because
 the project includes Maven Wrapper.
@@ -943,6 +1005,41 @@ the project includes Maven Wrapper.
 git clone https://github.com/bagpiper1458/cryptoflow.git
 cd cryptoflow
 ```
+
+### Run the React Frontend
+
+From the repository root, install the locked frontend dependencies and start
+Vite. The initial landing page does not require the backend or database.
+
+Windows (PowerShell):
+
+```powershell
+cd frontend
+npm.cmd ci
+npm.cmd run dev -- --host 127.0.0.1
+```
+
+Linux / macOS:
+
+```bash
+cd frontend
+npm ci
+npm run dev -- --host 127.0.0.1
+```
+
+Open http://127.0.0.1:5173/ (or the URL reported by Vite). Stop the server
+with Ctrl+C, then run the following from `frontend/` to verify the build:
+
+```bash
+npm run build
+npm run lint
+```
+
+On Windows PowerShell, use `npm.cmd run build` and `npm.cmd run lint`.
+The production assets are generated in `frontend/dist/`. Return to the
+repository root before running Maven or Docker Compose commands.
+See [frontend documentation](frontend/README.md) for details.
+The backend API connection and production frontend hosting are not yet configured.
 
 ### Configure Secrets and Start the Local Database
 
