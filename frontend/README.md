@@ -51,14 +51,18 @@ src/
 ├── components/       # Reusable UI components
 │   ├── AuthForm.tsx
 │   ├── BackendStatus.tsx
-│   └── PagePlaceholder.tsx
+│   ├── Breadcrumbs.tsx
+│   ├── PagePlaceholder.tsx
+│   ├── WorkspaceHeader.tsx
+│   └── WorkspaceSidebar.tsx
 ├── contexts/         # In-memory authentication session
 │   ├── AuthContext.ts
 │   └── AuthProvider.tsx
 ├── hooks/
 │   └── useAuth.ts
-├── layouts/          # Shared navigation and page shell
-│   └── AppLayout.tsx
+├── layouts/          # Public and authenticated page shells
+│   ├── PublicLayout.tsx
+│   └── WorkspaceLayout.tsx
 ├── pages/            # Route-specific page components
 ├── routes/
 │   ├── AppRoutes.tsx
@@ -68,7 +72,7 @@ src/
 └── main.tsx          # React entry point
 ```
 
-React Router uses declarative nested routes and `Outlet` to render pages inside the shared layout.
+React Router uses declarative nested routes and `Outlet` to render pages inside the appropriate public or authenticated workspace layout.
 Tailwind CSS is integrated through `@tailwindcss/vite`; design tokens are defined using `@theme` in `src/index.css`.
 Lucide React supplies SVG icons.
 
@@ -88,6 +92,14 @@ Lucide React supplies SVG icons.
 
 Protected routes redirect unauthenticated users to login. Login and registration implement authenticated redirects to the dashboard (manual verification pending). The homepage requests the public backend status; backend authorization remains independent of frontend navigation.
 Production hosting must support SPA history fallback for frontend routes while preserving backend API routing.
+
+## Application Layout and Navigation
+
+`PublicLayout` renders home, login, registration, benchmarks, and the not-found page. Its header exposes a dashboard link and logout when authenticated.
+
+`ProtectedRoute` wraps `WorkspaceLayout`, which renders dashboard, encryption, decryption, and history. The workspace includes a sidebar with active-route highlighting, a header with user information and logout, route-aware breadcrumbs, and a shared footer. Benchmarks and Back to Home lead to public pages using in-app links; authentication remains in memory across layout changes.
+
+The default Tailwind `lg` breakpoint (1024 CSS pixels) switches between top navigation on smaller screens and a left sidebar on desktop. Navigation is always visible, rather than using a hamburger menu. The workspace uses two navigation columns below the `sm` breakpoint, four columns from `sm` to below `lg`, and a single sidebar column at `lg` and above.
 
 ## Backend API Integration
 
@@ -159,7 +171,7 @@ Verify `CryptoFlow` / `UP`, the connected status in the browser, and HTTP 200 in
 | Logout and browser storage | 4/4 passed |
 | Simulated session expiry and rejected-token HTTP 401 | 2/2 passed |
 | Temporary test code removal and normal login | Reported successful |
-| Final authentication production build and ESLint | Pending final verification |
+| Subsequent layout production build and ESLint (includes authentication code) | Passed |
 
 The outstanding check is redirecting authenticated users away from login and registration during in-app navigation; it is planned for automated frontend tests. Direct URL entry or reload resets the in-memory session and is not a valid way to test that redirect. The expiry check temporarily shortened the frontend session deadline; it did not wait for actual server-side JWT expiry. The HTTP 401 check used an intentionally invalid current session token against the real backend. Temporary test code was removed and normal login was reported successful.
 
@@ -168,6 +180,20 @@ in-app navigation. Check registration HTTP 201, duplicate registration HTTP 409,
 invalid credentials HTTP 401, and login/profile HTTP 200 in DevTools Network.
 Check logout, reload, and the absence of application credentials in Local Storage
 and Session Storage. Do not share or log request bodies, passwords, or JWTs.
+
+### Layout integration verification
+
+| Check | Reported result |
+|---|---|
+| Public layout | 4/4 passed |
+| Workspace layout | 6/6 passed |
+| Authentication regression | 3/3 passed |
+| Responsive design | 3/3 passed |
+| Total manual layout checks | 16/16 passed |
+| Production build | Passed (471 ms Vite build) |
+| ESLint | Passed |
+
+Verify public pages, authenticated sidebar navigation, active links, breadcrumbs, user name, and switching between public and workspace layouts without losing the session. Check logout, unauthenticated redirects, and reload behavior. With DevTools device emulation, check narrow, tablet, and desktop viewports around the layout breakpoint, including navigation and horizontal overflow. These manual checks are not a full physical-device or cross-browser test suite. Post-merge layout verification remains pending.
 
 ## Development Status
 
@@ -185,7 +211,10 @@ and Session Storage. Do not share or log request bodies, passwords, or JWTs.
 - [x] Registration, login, profile retrieval, and logout
 - [x] Authentication-aware navigation and session expiry/401 handling
 - [x] 18 manual authentication checks passed
-- [ ] Authenticated login/register redirect test and final authentication build/lint
+- [ ] Authenticated login/register redirect test (automated verification planned)
+- [x] Separate public and authenticated workspace layouts
+- [x] Responsive sidebar navigation, workspace header, and breadcrumbs
+- [x] Layout production build, ESLint, and 16 manual integration checks
 - [ ] User dashboard
 - [ ] Encryption and decryption interface
 - [ ] Operation history and pagination

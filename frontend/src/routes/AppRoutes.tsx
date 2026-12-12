@@ -1,6 +1,8 @@
 import { Route, Routes } from 'react-router'
 
-import AppLayout from '../layouts/AppLayout'
+import PublicLayout from '../layouts/PublicLayout'
+import WorkspaceLayout from '../layouts/WorkspaceLayout'
+
 import ProtectedRoute from './ProtectedRoute'
 
 import HomePage from '../pages/HomePage'
@@ -16,7 +18,8 @@ import NotFoundPage from '../pages/NotFoundPage'
 export default function AppRoutes() {
   return (
     <Routes>
-      <Route element={<AppLayout />}>
+      {/* Public routes */}
+      <Route element={<PublicLayout />}>
         <Route index element={<HomePage />} />
 
         <Route path="login" element={<LoginPage />} />
@@ -26,7 +29,17 @@ export default function AppRoutes() {
           element={<RegisterPage />}
         />
 
-        <Route element={<ProtectedRoute />}>
+        <Route
+          path="benchmarks"
+          element={<BenchmarksPage />}
+        />
+
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+
+      {/* Authenticated workspace */}
+      <Route element={<ProtectedRoute />}>
+        <Route element={<WorkspaceLayout />}>
           <Route
             path="dashboard"
             element={<DashboardPage />}
@@ -47,13 +60,6 @@ export default function AppRoutes() {
             element={<HistoryPage />}
           />
         </Route>
-
-        <Route
-          path="benchmarks"
-          element={<BenchmarksPage />}
-        />
-
-        <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
   )

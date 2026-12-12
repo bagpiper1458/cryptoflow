@@ -22,7 +22,9 @@ React Router, Tailwind CSS, and Lucide React for a routed application shell.
 Axios provides a shared HTTP client for the eight REST endpoints, and
 the landing page queries the backend status through a Vite development proxy.
 The frontend supports registration, login, in-memory JWT sessions, user
-profile retrieval, protected routes, and logout.
+profile retrieval, protected routes, and logout. Public pages and the authenticated
+workspace use separate responsive layouts, with sidebar navigation and
+route-aware breadcrumbs in the workspace.
 
 The project focuses on:
 
@@ -60,8 +62,9 @@ reference performance results. The backend has been merged into `main`
 and post-merge verification has been reported successful.
 
 Phase 4 (Frontend Development) is in progress. The React and TypeScript
-application under `frontend/` now includes client-side routing, a shared
-layout, a landing page, a not-found page, and placeholder feature pages.
+application under `frontend/` now includes client-side routing, separate public
+and authenticated workspace layouts, a landing page, a not-found page, and
+placeholder feature pages.
 All nine route scenarios were reported working in local browser checks.
 The routing changes have been merged and post-merge build and lint checks
 passed. The frontend now includes an Axios API layer, typed request and
@@ -69,9 +72,12 @@ response interfaces, normalized errors, and a live backend status component.
 Post-merge API integration dependency installation, build, and lint passed.
 Frontend authentication is implemented; 18 of 19 manual authentication
 checks were reported successful. The authenticated login/register redirect
-check and final authentication build and lint remain pending verification.
-Application layout refinement and functional dashboard and cryptographic
-operation interfaces are the next milestones.
+check remains pending verification. The authentication changes were merged in
+PR #30. The subsequent layout changes passed production build and ESLint
+and all 16 reported manual layout checks, including authentication regression
+and responsive navigation checks. Layout PR and post-merge checks are next.
+Functional dashboard and cryptographic operation interfaces are the next
+implementation milestones.
 The application is intended for local development and testing only.
 
 ## Implemented Features
@@ -304,6 +310,17 @@ The status endpoint is a basic application liveness check, not a comprehensive d
 
 Reloading the SPA requires signing in again. Logout clears only the frontend session; it does not revoke server-issued tokens. There is no refresh token flow. In-memory storage limits persistence but does not prevent XSS. Frontend route guards are a user-interface control; Spring Security independently enforces API authorization.
 
+### Application Layout and Navigation
+
+- `PublicLayout` provides the public header, authentication-aware actions, and footer for home, login, registration, benchmarks, and not-found pages.
+- `WorkspaceLayout` provides the authenticated page shell with `WorkspaceSidebar`, `WorkspaceHeader`, breadcrumbs, and shared footer.
+- Sidebar `NavLink` components highlight the active route; breadcrumbs reflect the current workspace page.
+- At the Tailwind `lg` breakpoint (1024 CSS pixels with default settings), the workspace switches from top navigation to a left sidebar. Smaller screens use visible navigation rather than a collapsed hamburger menu.
+- In-app links preserve the in-memory authentication session when switching between public and workspace layouts. Benchmarks remain public, and authenticated users can return to the dashboard from the public header.
+- All 16 manual layout integration checks were reported passing, including desktop/mobile emulation and authentication regression.
+
+Dashboard, encryption, decryption, history, and benchmarks remain placeholders. No backend API or authentication provider changes are required for the layout split.
+
 ## Software Architecture
 
 The matrix multiplication module separates algorithm selection,
@@ -393,15 +410,14 @@ reassess this design if cookie-based authentication is introduced.
 ### Frontend Routing Architecture
 
 ```text
-Browser --> App (BrowserRouter / AuthProvider) --> AppRoutes (Routes / Route)
-                                      |
-                                      v
-                                   AppLayout
-                           Header / navigation / footer
-                                      |
-                                    Outlet
-                                      |
-                           Route-specific page component
+Browser --> App (BrowserRouter / AuthProvider) --> AppRoutes
+    |
+    +-- PublicLayout (public header / footer)
+    |   +-- Outlet: Home, Login, Register, Benchmarks, Not Found
+    |
+    +-- ProtectedRoute (redirect unauthenticated users to Login)
+        +-- WorkspaceLayout (sidebar / header / breadcrumbs / footer)
+            +-- Outlet: Dashboard, Encryption, Decryption, History
 ```
 
 Shared design tokens are defined in `frontend/src/index.css` using Tailwind
@@ -419,6 +435,10 @@ features that have not yet been implemented. Lucide React supplies icons.
 | `/history` | Operation History | Placeholder | Authenticated |
 | `/benchmarks` | Performance Benchmarks | Placeholder | Public |
 | `*` | Not Found | 404 page | Public |
+
+Public pages use `PublicLayout`; the four authenticated feature pages use
+`WorkspaceLayout` nested inside `ProtectedRoute`. The workspace sidebar links
+to the public benchmarks page and home without a full reload.
 
 Protected routes redirect unauthenticated visitors to `/login`. Authenticated
 users can navigate to protected pages within the SPA. The login and registration
@@ -664,7 +684,15 @@ future work.
 | Logout and browser storage | 4/4 passed |
 | Simulated session expiry and rejected-token HTTP 401 | 2/2 passed |
 | Temporary test code removal and normal login | Reported successful |
-| Final authentication production build and ESLint | Pending final verification |
+| Subsequent layout production build (includes authentication code) | Passed (471 ms Vite build) |
+| Layout ESLint | Passed |
+| Public layout | 4/4 passed |
+| Workspace layout | 6/6 passed |
+| Authentication regression | 3/3 passed |
+| Responsive design | 3/3 passed |
+| Layout integration total | 16/16 passed |
+
+Responsive checks were performed using browser viewport/device emulation, not a full physical-device or cross-browser compatibility suite. Post-merge layout verification remains pending.
 
 The outstanding check is redirecting authenticated users away from login and registration during in-app navigation; it is planned for automated frontend tests. Direct URL entry or reload resets the in-memory session and is not a valid way to test that redirect. The expiry check temporarily shortened the frontend session deadline; it did not wait for actual server-side JWT expiry. The HTTP 401 check used an intentionally invalid current session token against the real backend. Temporary test code was removed and normal login was reported successful.
 
@@ -846,14 +874,18 @@ cryptoflow/
 │   │   ├── components/
 │   │   │   ├── AuthForm.tsx
 │   │   │   ├── BackendStatus.tsx
-│   │   │   └── PagePlaceholder.tsx
+│   │   │   ├── Breadcrumbs.tsx
+│   │   │   ├── PagePlaceholder.tsx
+│   │   │   ├── WorkspaceHeader.tsx
+│   │   │   └── WorkspaceSidebar.tsx
 │   │   ├── contexts/
 │   │   │   ├── AuthContext.ts
 │   │   │   └── AuthProvider.tsx
 │   │   ├── hooks/
 │   │   │   └── useAuth.ts
 │   │   ├── layouts/
-│   │   │   └── AppLayout.tsx
+│   │   │   ├── PublicLayout.tsx
+│   │   │   └── WorkspaceLayout.tsx
 │   │   ├── pages/
 │   │   │   ├── HomePage.tsx
 │   │   │   ├── LoginPage.tsx
@@ -1103,7 +1135,10 @@ cryptoflow/
 - [x] Frontend authentication and protected routes
 - [x] In-memory JWT session, profile retrieval, logout, and expiry/401 handling
 - [x] 18 manual authentication checks passed
-- [ ] Authenticated login/register redirect test and final authentication build/lint
+- [ ] Authenticated login/register redirect test (automated verification planned)
+- [x] Separate public and authenticated workspace layouts
+- [x] Responsive sidebar navigation, workspace header, and breadcrumbs
+- [x] Layout production build, ESLint, and 16 manual integration checks
 - [ ] Encryption and decryption interface
 - [ ] Algorithm benchmarking dashboard
 - [x] Backend API client, typed endpoint wrappers, and Vite proxy
@@ -1224,7 +1259,9 @@ and retry to verify recovery. Production frontend hosting is not yet configured.
 
 Open `/register` to create a local test account, then sign in at `/login`.
 Successful login retrieves the user profile and opens the dashboard. Use
-in-app navigation to access protected routes; refreshing clears the session.
+the workspace sidebar to access protected routes. Use the Benchmarks or Back
+to Home links to visit public pages; the public Dashboard link returns to the
+workspace without losing the session. Refreshing clears the session.
 See the frontend README for authentication verification details.
 
 ### Configure Secrets and Start the Local Database
