@@ -10,6 +10,8 @@ import { Link } from 'react-router'
 
 import BackendStatus from '../components/BackendStatus'
 
+import { useAuth } from '../hooks/useAuth'
+
 const features = [
   {
     icon: LockKeyhole,
@@ -32,6 +34,7 @@ const features = [
 ]
 
 export default function HomePage() {
+    const { isAuthenticated } = useAuth();
   return (
     <section>
       <div className="py-16 text-center sm:py-24">
@@ -63,14 +66,15 @@ export default function HomePage() {
           justify-center gap-4">
 
           <Link
-            to="/register"
+            to={isAuthenticated ? '/dashboard' : '/register'}
             className="inline-flex items-center gap-2
-              rounded-lg bg-primary px-6 py-3 font-semibold
-              text-background hover:bg-primary-hover"
-          >
-            Get Started
+                rounded-lg bg-primary px-6 py-3 font-semibold
+                text-background hover:bg-primary-hover"
+            >
+            {isAuthenticated ? 'Go to Dashboard' : 'Get Started'}
+
             <ArrowRight className="size-4" />
-          </Link>
+        </Link>
 
           <Link
             to="/benchmarks"

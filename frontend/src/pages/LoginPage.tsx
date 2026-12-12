@@ -1,12 +1,5 @@
-import { LogIn } from 'lucide-react'
-import PagePlaceholder from '../components/PagePlaceholder'
+import AuthForm from '../components/AuthForm'
 
 export default function LoginPage() {
-  return (
-    <PagePlaceholder
-      title="Log in"
-      description="Access your CryptoFlow account."
-      icon={LogIn}
-    />
-  )
+  return <AuthForm mode="login" />
 }

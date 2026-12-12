@@ -21,6 +21,8 @@ A React and TypeScript frontend runs in the same repository, using Vite,
 React Router, Tailwind CSS, and Lucide React for a routed application shell.
 Axios provides a shared HTTP client for the eight REST endpoints, and
 the landing page queries the backend status through a Vite development proxy.
+The frontend supports registration, login, in-memory JWT sessions, user
+profile retrieval, protected routes, and logout.
 
 The project focuses on:
 
@@ -64,8 +66,11 @@ All nine route scenarios were reported working in local browser checks.
 The routing changes have been merged and post-merge build and lint checks
 passed. The frontend now includes an Axios API layer, typed request and
 response interfaces, normalized errors, and a live backend status component.
-Build and lint checks for the API integration changes have been reported
-successful. Authentication and functional dashboard and cryptographic
+Post-merge API integration dependency installation, build, and lint passed.
+Frontend authentication is implemented; 18 of 19 manual authentication
+checks were reported successful. The authenticated login/register redirect
+check and final authentication build and lint remain pending verification.
+Application layout refinement and functional dashboard and cryptographic
 operation interfaces are the next milestones.
 The application is intended for local development and testing only.
 
@@ -271,22 +276,33 @@ role administration, or production login rate limiting are implemented.
 - TypeScript compilation, production build, and lint verified for the initialization baseline.
 - Generated dependencies and build output excluded from version control.
 
-The landing page calls the public status API. The frontend does not yet
-manage JWTs. Dashboard,
-encryption, decryption, history, authentication, and benchmark pages
-are placeholders, not completed features. Frontend route guards are
-not implemented; backend authorization remains enforced independently.
+The landing page calls the public status API. Login and registration are
+functional. Dashboard, encryption, decryption, history, and benchmark pages
+remain placeholders. Frontend route guards are implemented; backend
+authorization remains enforced independently.
 
 ### Frontend API Integration
 
 - Shared Axios instance with a relative `/api/v1` base URL, JSON Accept header, and 10-second timeout.
 - Vite proxy forwards `/api` to `http://127.0.0.1:8080` without rewriting paths.
 - TypeScript request and response interfaces and wrappers for all eight REST endpoints.
-- Explicit bearer-token arguments for the five authenticated endpoints; no token persistence or interceptor yet.
+- Explicit bearer-token arguments for the five authenticated endpoints; response interceptor handles rejection of the current session token.
 - Normalized backend JSON errors, HTTP failures, network failures, and timeouts.
 - Landing-page status component with loading, connected, error, and manual retry states, plus cancellation on unmount.
 
-The status endpoint is a basic application liveness check, not a comprehensive dependency readiness check. The remaining API wrappers are available for later UI integration; TypeScript interfaces do not perform runtime JSON validation. Do not log or persist access tokens, passwords, cryptographic keys, or request/response bodies.
+The status endpoint is a basic application liveness check, not a comprehensive dependency readiness check. Registration, login, and profile wrappers are integrated; the four cryptographic operation and query wrappers await their feature pages; TypeScript interfaces do not perform runtime JSON validation. Do not log or persist access tokens, passwords, cryptographic keys, or request/response bodies.
+
+### Frontend Authentication
+
+- Registration and login forms with client-side validation and backend error feedback.
+- React authentication context, provider, and `useAuth` hook.
+- In-memory JWT session and user profile loaded through `GET /api/v1/users/me` after login.
+- Protected routes for dashboard, encryption, decryption, and history; public home and benchmarks.
+- Authentication-aware navigation, logout, and landing-page action.
+- Session expiry timer with focus and visibility checks; Axios response interceptor clears a session only when HTTP 401 rejects its current bearer token.
+- No access token or password persistence in local or session storage by the application.
+
+Reloading the SPA requires signing in again. Logout clears only the frontend session; it does not revoke server-issued tokens. There is no refresh token flow. In-memory storage limits persistence but does not prevent XSS. Frontend route guards are a user-interface control; Spring Security independently enforces API authorization.
 
 ## Software Architecture
 
@@ -377,7 +393,7 @@ reassess this design if cookie-based authentication is introduced.
 ### Frontend Routing Architecture
 
 ```text
-Browser --> App (BrowserRouter) --> AppRoutes (Routes / Route)
+Browser --> App (BrowserRouter / AuthProvider) --> AppRoutes (Routes / Route)
                                       |
                                       v
                                    AppLayout
@@ -392,11 +408,11 @@ Shared design tokens are defined in `frontend/src/index.css` using Tailwind
 CSS `@theme`. `PagePlaceholder` provides consistent temporary content for
 features that have not yet been implemented. Lucide React supplies icons.
 
-| Route | Page | Current implementation | Intended access |
+| Route | Page | Current implementation | Access |
 |---|---|---|---|
 | `/` | Home | Landing page with backend status | Public |
-| `/login` | Login | Placeholder | Public |
-| `/register` | Register | Placeholder | Public |
+| `/login` | Login | Functional form | Public; authenticated users redirect to dashboard (pending manual check) |
+| `/register` | Register | Functional form | Public; authenticated users redirect to dashboard (pending manual check) |
 | `/dashboard` | Dashboard | Placeholder | Authenticated |
 | `/encrypt` | Encryption | Placeholder | Authenticated |
 | `/decrypt` | Decryption | Placeholder | Authenticated |
@@ -404,11 +420,27 @@ features that have not yet been implemented. Lucide React supplies icons.
 | `/benchmarks` | Performance Benchmarks | Placeholder | Public |
 | `*` | Not Found | 404 page | Public |
 
-All frontend routes can currently be viewed without signing in; the intended
-access column describes planned route guards, not current access enforcement.
+Protected routes redirect unauthenticated visitors to `/login`. Authenticated
+users can navigate to protected pages within the SPA. The login and registration
+forms implement a redirect for authenticated users; its manual check remains pending.
 The client-side not-found page does not imply an HTTP 404 response from the
 SPA host. Production hosting will require a history fallback for frontend
 routes, without rewriting backend API requests to the frontend entry point.
+
+### Frontend Authentication Flow
+
+```text
+AuthForm -> AuthProvider.signIn -> POST /api/v1/auth/login
+         -> GET /api/v1/users/me (Bearer JWT)
+         -> in-memory session -> authenticated navigation / ProtectedRoute
+```
+
+The session deadline is derived from the login response `expiresIn` and the
+request start time. The provider checks expiry on a timer, focus and visibility
+changes, and cleans up listeners and the response interceptor. A 401 response
+clears only the session whose bearer token matches the rejected request.
+Registration redirects to login; login redirects to the dashboard. Logout
+and reload clear local session state without revoking the backend JWT.
 
 ### Frontend API Request Flow
 
@@ -622,8 +654,19 @@ future work.
 | Post-merge routing build and ESLint | Passed |
 | Routing dependency reinstall (`npm ci`) | Passed |
 | API integration production build and ESLint | Passed (reported) |
-| Status API through Vite proxy and browser | Manual acceptance check; verify before merge |
-| Backend stop, retry, and recovery | Manual acceptance check; verify before merge |
+| Status API through Vite proxy and browser | Manual acceptance check; not independently confirmed here |
+| Backend stop, retry, and recovery | Manual acceptance check; not independently confirmed here |
+| Post-merge API integration npm ci, build and lint | Passed |
+| Authentication manual checks | 18/19 passed; one pending |
+| Unauthenticated access | 4/4 passed |
+| Registration | 4/4 passed |
+| Login and authenticated navigation | 4/5 passed |
+| Logout and browser storage | 4/4 passed |
+| Simulated session expiry and rejected-token HTTP 401 | 2/2 passed |
+| Temporary test code removal and normal login | Reported successful |
+| Final authentication production build and ESLint | Pending final verification |
+
+The outstanding check is redirecting authenticated users away from login and registration during in-app navigation; it is planned for automated frontend tests. Direct URL entry or reload resets the in-memory session and is not a valid way to test that redirect. The expiry check temporarily shortened the frontend session deadline; it did not wait for actual server-side JWT expiry. The HTTP 401 check used an intentionally invalid current session token against the real backend. Temporary test code was removed and normal login was reported successful.
 
 The 251 backend tests are unchanged; they were not rerun for frontend-only changes. Frontend automated unit, integration,
 and browser end-to-end tests remain planned; build and lint checks are not
@@ -801,8 +844,14 @@ cryptoflow/
 │   │   │   ├── crypto.ts
 │   │   │   └── user.ts
 │   │   ├── components/
+│   │   │   ├── AuthForm.tsx
 │   │   │   ├── BackendStatus.tsx
 │   │   │   └── PagePlaceholder.tsx
+│   │   ├── contexts/
+│   │   │   ├── AuthContext.ts
+│   │   │   └── AuthProvider.tsx
+│   │   ├── hooks/
+│   │   │   └── useAuth.ts
 │   │   ├── layouts/
 │   │   │   └── AppLayout.tsx
 │   │   ├── pages/
@@ -816,7 +865,8 @@ cryptoflow/
 │   │   │   ├── BenchmarksPage.tsx
 │   │   │   └── NotFoundPage.tsx
 │   │   ├── routes/
-│   │   │   └── AppRoutes.tsx
+│   │   │   ├── AppRoutes.tsx
+│   │   │   └── ProtectedRoute.tsx
 │   │   ├── App.tsx
 │   │   ├── index.css
 │   │   └── main.tsx
@@ -1050,13 +1100,16 @@ cryptoflow/
 - [x] Tailwind CSS design tokens and Lucide React icons
 - [x] Shared application layout, navigation, and not-found page
 - [x] Manual verification of nine route scenarios
-- [ ] Frontend authentication and protected routes
+- [x] Frontend authentication and protected routes
+- [x] In-memory JWT session, profile retrieval, logout, and expiry/401 handling
+- [x] 18 manual authentication checks passed
+- [ ] Authenticated login/register redirect test and final authentication build/lint
 - [ ] Encryption and decryption interface
 - [ ] Algorithm benchmarking dashboard
 - [x] Backend API client, typed endpoint wrappers, and Vite proxy
 - [x] Landing-page status component and shared API error normalization
 - [ ] Final status API and backend recovery acceptance checks
-- [ ] Authentication interface
+- [x] Authentication interface and authentication-aware navigation
 - [ ] Personal profile, history, pagination, and statistics dashboard
 - [ ] Error handling and loading states
 - [ ] Frontend automated testing
@@ -1168,6 +1221,11 @@ Expect `application: CryptoFlow` and `status: UP`. The browser Network tab
 should show a successful status request. Stop only Spring Boot, refresh the
 status using the page button, and verify the error state. Restart Spring Boot
 and retry to verify recovery. Production frontend hosting is not yet configured.
+
+Open `/register` to create a local test account, then sign in at `/login`.
+Successful login retrieves the user profile and opens the dashboard. Use
+in-app navigation to access protected routes; refreshing clears the session.
+See the frontend README for authentication verification details.
 
 ### Configure Secrets and Start the Local Database
 
