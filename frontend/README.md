@@ -4,28 +4,69 @@ The web interface for the CryptoFlow cryptographic processing and benchmarking p
 
 ## Tech Stack
 
-- React 19
-- TypeScript 6
-- Vite 8
-- ESLint 10
-- Node.js 26
-- npm 11
+| Technology | Version |
+|---|---|
+| Node.js | 26.15.0 |
+| npm | 11.21.3 |
+| React / React DOM | 19.3.1 |
+| TypeScript | 6.0.3 |
+| Vite | 8.4.2 |
+| React Router | 8.5.4 |
+| Tailwind CSS / Vite plugin | 4.3.5 |
+| Lucide React | 1.91.0 |
+| ESLint | 10.17.0 |
+
+Versions reflect the locally reported environment. Dependencies are locked in `package-lock.json`.
 
 ## Getting Started
 
-Install dependencies:
+From `frontend/`, install the locked dependencies and start the development server:
 
 ```bash
 npm ci
-```
-
-Start the local development server:
-
-```bash
 npm run dev -- --host 127.0.0.1
 ```
 
-Open http://127.0.0.1:5173/ in a browser.
+Open http://127.0.0.1:5173/ (or the URL reported by Vite).
+On Windows PowerShell, use `npm.cmd` in place of `npm`.
+The current frontend does not require Spring Boot or MariaDB to run.
+
+## Project Structure
+
+```text
+src/
+├── components/       # Reusable UI components
+│   └── PagePlaceholder.tsx
+├── layouts/          # Shared navigation and page shell
+│   └── AppLayout.tsx
+├── pages/            # Route-specific page components
+├── routes/
+│   └── AppRoutes.tsx
+├── App.tsx           # BrowserRouter and application composition
+├── index.css         # Tailwind CSS and design tokens
+└── main.tsx          # React entry point
+```
+
+React Router uses declarative nested routes and `Outlet` to render pages inside the shared layout.
+Tailwind CSS is integrated through `@tailwindcss/vite`; design tokens are defined using `@theme` in `src/index.css`.
+Lucide React supplies SVG icons.
+
+## Routes
+
+| Path | Page | Current status | Intended access |
+|---|---|---|---|
+| `/` | Home | Landing page | Public |
+| `/login` | Login | Placeholder | Public |
+| `/register` | Register | Placeholder | Public |
+| `/dashboard` | Dashboard | Placeholder | Authenticated |
+| `/encrypt` | Encryption | Placeholder | Authenticated |
+| `/decrypt` | Decryption | Placeholder | Authenticated |
+| `/history` | Operation History | Placeholder | Authenticated |
+| `/benchmarks` | Performance Benchmarks | Placeholder | Public |
+| `*` | Not Found | Client-side 404 page | Public |
+
+All frontend routes are currently accessible without login. Authentication and protected route enforcement are planned. The frontend does not yet request backend data, and backend authorization remains independent of frontend navigation.
+Production hosting must support SPA history fallback for frontend routes while preserving backend API routing.
 
 ## Build and Verification
 
@@ -34,19 +75,21 @@ npm run build
 npm run lint
 ```
 
-The production build is generated in the `dist/` directory.
+The production build is generated in `dist/`. Both `node_modules/` and `dist/` are ignored by Git.
 
-On Windows PowerShell, `npm.cmd` can be used instead of `npm`.
+Nine route scenarios, including the not-found page, have passed reported manual browser checks. Tailwind CSS and Lucide icons render locally. Run the build and lint commands above before merging routing changes. Automated frontend unit, integration, and browser end-to-end tests are not yet implemented.
 
 ## Development Status
 
 - [x] React and TypeScript initialization
 - [x] Vite build configuration
 - [x] ESLint configuration
-- [x] Initial application page
-- [ ] Application routing
+- [x] Landing page
+- [x] Frontend architecture and routing
+- [x] Tailwind CSS design tokens and Lucide React icons
+- [x] Shared layout, navigation, and not-found page
 - [ ] Backend API integration
-- [ ] JWT authentication
+- [ ] JWT authentication and protected routes
 - [ ] User dashboard
 - [ ] Encryption and decryption interface
 - [ ] Operation history and pagination

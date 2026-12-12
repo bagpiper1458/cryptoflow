@@ -17,8 +17,8 @@ user profiles, paginated operation history, and personal statistics.
 Spring Security provides stateless JWT authentication and authorization.
 MariaDB persistence stores user accounts and successful operation metadata
 using Spring Data JPA, Hibernate, and versioned Flyway migrations.
-A React and TypeScript frontend has been initialized in the same
-repository, with Vite for development and production builds.
+A React and TypeScript frontend runs in the same repository, using Vite,
+React Router, Tailwind CSS, and Lucide React for a routed application shell.
 
 The project focuses on:
 
@@ -56,11 +56,13 @@ reference performance results. The backend has been merged into `main`
 and post-merge verification has been reported successful.
 
 Phase 4 (Frontend Development) is in progress. The React and TypeScript
-application has been initialized under `frontend/`. The initial CryptoFlow
-page renders locally, and TypeScript compilation, the Vite production build,
-and ESLint checks pass. Routing, backend API integration, authentication
-and dashboard features are the next milestones. The frontend currently
-displays a static initialization page, not live backend health or data.
+application under `frontend/` now includes client-side routing, a shared
+layout, a landing page, a not-found page, and placeholder feature pages.
+All nine route scenarios were reported working in local browser checks.
+The next milestones are backend API integration, authentication, and
+functional dashboard and cryptographic operation interfaces. The frontend
+does not yet access live backend data. Final build and lint verification
+for the routing changes is required before merging.
 The application is intended for local development and testing only.
 
 ## Implemented Features
@@ -252,16 +254,23 @@ Tokens are signed, not encrypted. Authentication is distinct from AES-GCM
 message authentication. No refresh tokens, server-side token revocation,
 role administration, or production login rate limiting are implemented.
 
-### React Frontend Initialization
+### React Frontend Architecture and Routing
 
 - React 19 and TypeScript 6 application scaffolded with Vite 8.
 - Independent npm build environment under `frontend/` in the same repository as the Java backend.
 - ESLint configuration and committed dependency lockfile for reproducible installs.
-- Initial CryptoFlow landing page with responsive typography and custom styling.
-- Local browser rendering, TypeScript compilation, production build, and lint verification.
+- Responsive CryptoFlow landing page and shared header, navigation, and footer.
+- Tailwind CSS 4 via its Vite plugin and CSS-first design tokens.
+- Lucide React icons and a reusable page placeholder component.
+- React Router declarative routing with nested layout and a catch-all not-found page.
+- Nine manually verified route scenarios, including the not-found page.
+- TypeScript compilation, production build, and lint verified for the initialization baseline.
 - Generated dependencies and build output excluded from version control.
 
-The frontend does not yet call backend APIs or manage JWTs.
+The frontend does not yet call backend APIs or manage JWTs. Dashboard,
+encryption, decryption, history, authentication, and benchmark pages
+are placeholders, not completed features. Frontend route guards are
+not implemented; backend authorization remains enforced independently.
 
 ## Software Architecture
 
@@ -348,6 +357,42 @@ referential integrity; it does not itself enforce per-user authorization.
 The JWT existence check requires a database lookup on each bearer-authenticated
 request. CSRF protection is disabled for this stateless bearer-header API;
 reassess this design if cookie-based authentication is introduced.
+
+### Frontend Routing Architecture
+
+```text
+Browser --> App (BrowserRouter) --> AppRoutes (Routes / Route)
+                                      |
+                                      v
+                                   AppLayout
+                           Header / navigation / footer
+                                      |
+                                    Outlet
+                                      |
+                           Route-specific page component
+```
+
+Shared design tokens are defined in `frontend/src/index.css` using Tailwind
+CSS `@theme`. `PagePlaceholder` provides consistent temporary content for
+features that have not yet been implemented. Lucide React supplies icons.
+
+| Route | Page | Current implementation | Intended access |
+|---|---|---|---|
+| `/` | Home | Landing page | Public |
+| `/login` | Login | Placeholder | Public |
+| `/register` | Register | Placeholder | Public |
+| `/dashboard` | Dashboard | Placeholder | Authenticated |
+| `/encrypt` | Encryption | Placeholder | Authenticated |
+| `/decrypt` | Decryption | Placeholder | Authenticated |
+| `/history` | Operation History | Placeholder | Authenticated |
+| `/benchmarks` | Performance Benchmarks | Placeholder | Public |
+| `*` | Not Found | 404 page | Public |
+
+All frontend routes can currently be viewed without signing in; the intended
+access column describes planned route guards, not current access enforcement.
+The client-side not-found page does not imply an HTTP 404 response from the
+SPA host. Production hosting will require a history fallback for frontend
+routes, without rewriting backend API requests to the frontend entry point.
 
 ### API Documentation Architecture
 
@@ -536,7 +581,7 @@ are not new formal performance measurements. Dedicated concurrency testing,
 load testing, automated browser E2E testing and security auditing remain
 future work.
 
-### Frontend Initialization Verification
+### Frontend Verification
 
 | Check | Reported Result |
 |---|---|
@@ -544,7 +589,11 @@ future work.
 | TypeScript compilation and Vite production build | Passed |
 | ESLint | Passed |
 | Git ignore rules for `node_modules/` and `dist/` | Verified |
+| Tailwind CSS and Lucide React rendering | Passed |
+| Manual routing checks (including not-found page) | 9/9 passed |
+| Final routing-change production build and ESLint | Required before merge; results not yet reported |
 
+The initial build and lint results above refer to the initialization baseline.
 The 251 backend tests are unchanged. Frontend automated unit, integration,
 and browser end-to-end tests remain planned; build and lint checks are not
 substitutes for these tests.
@@ -665,6 +714,9 @@ for reproduction commands.
 | Frontend Build Tool | Vite 8.4.2 |
 | Frontend Toolchain | Node.js 26.15.0, npm 11.21.3 |
 | Frontend Linting | ESLint 10.17.0 |
+| Frontend Routing | React Router 8.5.4 |
+| UI Styling | Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5 |
+| Icons | Lucide React 1.91.0 |
 | Build Tool | Maven |
 | Build Reproducibility | Maven Wrapper |
 | Backend | Spring Boot 4.2.0, Spring MVC |
@@ -686,10 +738,8 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| Frontend Routing | React Router |
 | HTTP Client | Axios |
-| UI Styling | Tailwind CSS |
-| Charts and Icons | Recharts, Lucide React |
+| Charts | Recharts |
 | Frontend Testing | Vitest, React Testing Library |
 | Code Coverage | JaCoCo |
 | CI/CD | GitHub Actions |
@@ -707,8 +757,23 @@ for reproduction commands.
 cryptoflow/
 ├── frontend/
 │   ├── src/
+│   │   ├── components/
+│   │   │   └── PagePlaceholder.tsx
+│   │   ├── layouts/
+│   │   │   └── AppLayout.tsx
+│   │   ├── pages/
+│   │   │   ├── HomePage.tsx
+│   │   │   ├── LoginPage.tsx
+│   │   │   ├── RegisterPage.tsx
+│   │   │   ├── DashboardPage.tsx
+│   │   │   ├── EncryptPage.tsx
+│   │   │   ├── DecryptPage.tsx
+│   │   │   ├── HistoryPage.tsx
+│   │   │   ├── BenchmarksPage.tsx
+│   │   │   └── NotFoundPage.tsx
+│   │   ├── routes/
+│   │   │   └── AppRoutes.tsx
 │   │   ├── App.tsx
-│   │   ├── App.css
 │   │   ├── index.css
 │   │   └── main.tsx
 │   ├── .gitignore
@@ -937,7 +1002,11 @@ cryptoflow/
 - [x] React and TypeScript project initialization
 - [x] Vite development server and initial CryptoFlow page
 - [x] Dependency lockfile, production build, and ESLint verification
-- [ ] Frontend architecture and routing
+- [x] Frontend architecture and routing
+- [x] Tailwind CSS design tokens and Lucide React icons
+- [x] Shared application layout, navigation, and not-found page
+- [x] Manual verification of nine route scenarios
+- [ ] Frontend authentication and protected routes
 - [ ] Encryption and decryption interface
 - [ ] Algorithm benchmarking dashboard
 - [ ] Backend API integration
@@ -1009,7 +1078,8 @@ cd cryptoflow
 ### Run the React Frontend
 
 From the repository root, install the locked frontend dependencies and start
-Vite. The initial landing page does not require the backend or database.
+Vite. The landing page and current placeholder routes do not require
+the backend or database.
 
 Windows (PowerShell):
 

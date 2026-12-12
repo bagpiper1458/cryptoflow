@@ -1,33 +1,44 @@
-:root {
-  font-family: Inter, system-ui, -apple-system,
-    BlinkMacSystemFont, 'Segoe UI', sans-serif;
+@import "tailwindcss";
 
-  color: #f8fafc;
-  background-color: #0f172a;
+@theme {
+  --font-sans: Inter, system-ui, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", sans-serif;
 
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  --color-background: #0f172a;
+  --color-surface: #1e293b;
+  --color-surface-hover: #334155;
+
+  --color-primary: #38bdf8;
+  --color-primary-hover: #0ea5e9;
+
+  --color-foreground: #f8fafc;
+  --color-muted: #94a3b8;
+  --color-border: #334155;
+
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-danger: #ef4444;
 }
 
-* {
-  box-sizing: border-box;
-}
+@layer base {
+  html {
+    min-width: 320px;
+  }
 
-body {
-  margin: 0;
-  min-width: 320px;
-  min-height: 100vh;
-}
+  body {
+    @apply m-0 min-h-screen bg-background
+      font-sans text-foreground antialiased;
+  }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
-}
+  #root {
+    @apply min-h-screen;
+  }
 
-#root {
-  min-height: 100vh;
+  button {
+    @apply cursor-pointer;
+  }
+
+  button:disabled {
+    @apply cursor-not-allowed;
+  }
 }
