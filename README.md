@@ -19,6 +19,8 @@ MariaDB persistence stores user accounts and successful operation metadata
 using Spring Data JPA, Hibernate, and versioned Flyway migrations.
 A React and TypeScript frontend runs in the same repository, using Vite,
 React Router, Tailwind CSS, and Lucide React for a routed application shell.
+Axios provides a shared HTTP client for the eight REST endpoints, and
+the landing page queries the backend status through a Vite development proxy.
 
 The project focuses on:
 
@@ -59,10 +61,12 @@ Phase 4 (Frontend Development) is in progress. The React and TypeScript
 application under `frontend/` now includes client-side routing, a shared
 layout, a landing page, a not-found page, and placeholder feature pages.
 All nine route scenarios were reported working in local browser checks.
-The next milestones are backend API integration, authentication, and
-functional dashboard and cryptographic operation interfaces. The frontend
-does not yet access live backend data. Final build and lint verification
-for the routing changes is required before merging.
+The routing changes have been merged and post-merge build and lint checks
+passed. The frontend now includes an Axios API layer, typed request and
+response interfaces, normalized errors, and a live backend status component.
+Build and lint checks for the API integration changes have been reported
+successful. Authentication and functional dashboard and cryptographic
+operation interfaces are the next milestones.
 The application is intended for local development and testing only.
 
 ## Implemented Features
@@ -267,10 +271,22 @@ role administration, or production login rate limiting are implemented.
 - TypeScript compilation, production build, and lint verified for the initialization baseline.
 - Generated dependencies and build output excluded from version control.
 
-The frontend does not yet call backend APIs or manage JWTs. Dashboard,
+The landing page calls the public status API. The frontend does not yet
+manage JWTs. Dashboard,
 encryption, decryption, history, authentication, and benchmark pages
 are placeholders, not completed features. Frontend route guards are
 not implemented; backend authorization remains enforced independently.
+
+### Frontend API Integration
+
+- Shared Axios instance with a relative `/api/v1` base URL, JSON Accept header, and 10-second timeout.
+- Vite proxy forwards `/api` to `http://127.0.0.1:8080` without rewriting paths.
+- TypeScript request and response interfaces and wrappers for all eight REST endpoints.
+- Explicit bearer-token arguments for the five authenticated endpoints; no token persistence or interceptor yet.
+- Normalized backend JSON errors, HTTP failures, network failures, and timeouts.
+- Landing-page status component with loading, connected, error, and manual retry states, plus cancellation on unmount.
+
+The status endpoint is a basic application liveness check, not a comprehensive dependency readiness check. The remaining API wrappers are available for later UI integration; TypeScript interfaces do not perform runtime JSON validation. Do not log or persist access tokens, passwords, cryptographic keys, or request/response bodies.
 
 ## Software Architecture
 
@@ -378,7 +394,7 @@ features that have not yet been implemented. Lucide React supplies icons.
 
 | Route | Page | Current implementation | Intended access |
 |---|---|---|---|
-| `/` | Home | Landing page | Public |
+| `/` | Home | Landing page with backend status | Public |
 | `/login` | Login | Placeholder | Public |
 | `/register` | Register | Placeholder | Public |
 | `/dashboard` | Dashboard | Placeholder | Authenticated |
@@ -393,6 +409,18 @@ access column describes planned route guards, not current access enforcement.
 The client-side not-found page does not imply an HTTP 404 response from the
 SPA host. Production hosting will require a history fallback for frontend
 routes, without rewriting backend API requests to the frontend entry point.
+
+### Frontend API Request Flow
+
+```text
+React page/component
+    -> typed API wrapper (src/api/)
+    -> shared Axios client (/api/v1)
+    -> Vite development proxy (127.0.0.1:5173/api/...)
+    -> Spring Boot (127.0.0.1:8080/api/...)
+```
+
+`src/types/` defines the API contracts. `normalizeApiError` converts errors into a consistent status, code, and message structure. The status component calls `GET /api/v1/status` on mount and manual refresh. The Vite proxy is development-only; production hosting must provide equivalent API routing and an SPA history fallback. The backend independently validates bearer tokens and authorization.
 
 ### API Documentation Architecture
 
@@ -591,10 +619,13 @@ future work.
 | Git ignore rules for `node_modules/` and `dist/` | Verified |
 | Tailwind CSS and Lucide React rendering | Passed |
 | Manual routing checks (including not-found page) | 9/9 passed |
-| Final routing-change production build and ESLint | Required before merge; results not yet reported |
+| Post-merge routing build and ESLint | Passed |
+| Routing dependency reinstall (`npm ci`) | Passed |
+| API integration production build and ESLint | Passed (reported) |
+| Status API through Vite proxy and browser | Manual acceptance check; verify before merge |
+| Backend stop, retry, and recovery | Manual acceptance check; verify before merge |
 
-The initial build and lint results above refer to the initialization baseline.
-The 251 backend tests are unchanged. Frontend automated unit, integration,
+The 251 backend tests are unchanged; they were not rerun for frontend-only changes. Frontend automated unit, integration,
 and browser end-to-end tests remain planned; build and lint checks are not
 substitutes for these tests.
 
@@ -717,6 +748,7 @@ for reproduction commands.
 | Frontend Routing | React Router 8.5.4 |
 | UI Styling | Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5 |
 | Icons | Lucide React 1.91.0 |
+| HTTP Client | Axios (version locked in `frontend/package-lock.json`) |
 | Build Tool | Maven |
 | Build Reproducibility | Maven Wrapper |
 | Backend | Spring Boot 4.2.0, Spring MVC |
@@ -738,7 +770,6 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| HTTP Client | Axios |
 | Charts | Recharts |
 | Frontend Testing | Vitest, React Testing Library |
 | Code Coverage | JaCoCo |
@@ -757,7 +788,20 @@ for reproduction commands.
 cryptoflow/
 ├── frontend/
 │   ├── src/
+│   │   ├── api/
+│   │   │   ├── client.ts
+│   │   │   ├── errors.ts
+│   │   │   ├── statusApi.ts
+│   │   │   ├── authApi.ts
+│   │   │   ├── cryptoApi.ts
+│   │   │   └── userApi.ts
+│   │   ├── types/
+│   │   │   ├── api.ts
+│   │   │   ├── auth.ts
+│   │   │   ├── crypto.ts
+│   │   │   └── user.ts
 │   │   ├── components/
+│   │   │   ├── BackendStatus.tsx
 │   │   │   └── PagePlaceholder.tsx
 │   │   ├── layouts/
 │   │   │   └── AppLayout.tsx
@@ -1009,7 +1053,9 @@ cryptoflow/
 - [ ] Frontend authentication and protected routes
 - [ ] Encryption and decryption interface
 - [ ] Algorithm benchmarking dashboard
-- [ ] Backend API integration
+- [x] Backend API client, typed endpoint wrappers, and Vite proxy
+- [x] Landing-page status component and shared API error normalization
+- [ ] Final status API and backend recovery acceptance checks
 - [ ] Authentication interface
 - [ ] Personal profile, history, pagination, and statistics dashboard
 - [ ] Error handling and loading states
@@ -1078,15 +1124,17 @@ cd cryptoflow
 ### Run the React Frontend
 
 From the repository root, install the locked frontend dependencies and start
-Vite. The landing page and current placeholder routes do not require
-the backend or database.
+Vite. The page shell can render without the backend, but its status
+component will indicate a connection error if Spring Boot is unavailable.
+For live integration, start MariaDB and Spring Boot from the repository root
+using the instructions below, in a separate terminal.
 
 Windows (PowerShell):
 
 ```powershell
 cd frontend
 npm.cmd ci
-npm.cmd run dev -- --host 127.0.0.1
+npm.cmd run dev
 ```
 
 Linux / macOS:
@@ -1094,10 +1142,11 @@ Linux / macOS:
 ```bash
 cd frontend
 npm ci
-npm run dev -- --host 127.0.0.1
+npm run dev
 ```
 
-Open http://127.0.0.1:5173/ (or the URL reported by Vite). Stop the server
+Open http://127.0.0.1:5173/. The development server uses a fixed loopback
+address and strict port 5173. Stop the server
 with Ctrl+C, then run the following from `frontend/` to verify the build:
 
 ```bash
@@ -1109,7 +1158,16 @@ On Windows PowerShell, use `npm.cmd run build` and `npm.cmd run lint`.
 The production assets are generated in `frontend/dist/`. Return to the
 repository root before running Maven or Docker Compose commands.
 See [frontend documentation](frontend/README.md) for details.
-The backend API connection and production frontend hosting are not yet configured.
+With Vite and Spring Boot running, verify the proxy from another terminal:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:5173/api/v1/status" -Method Get
+```
+
+Expect `application: CryptoFlow` and `status: UP`. The browser Network tab
+should show a successful status request. Stop only Spring Boot, refresh the
+status using the page button, and verify the error state. Restart Spring Boot
+and retry to verify recovery. Production frontend hosting is not yet configured.
 
 ### Configure Secrets and Start the Local Database
 

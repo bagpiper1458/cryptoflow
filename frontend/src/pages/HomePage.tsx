@@ -8,6 +8,8 @@ import {
 
 import { Link } from 'react-router'
 
+import BackendStatus from '../components/BackendStatus'
+
 const features = [
   {
     icon: LockKeyhole,
@@ -54,6 +56,8 @@ export default function HomePage() {
           Authenticated encryption, personal operation history,
           and cryptographic performance analysis.
         </p>
+
+        <BackendStatus />
 
         <div className="mt-8 flex flex-wrap
           justify-center gap-4">
