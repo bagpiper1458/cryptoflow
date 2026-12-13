@@ -26,7 +26,9 @@ profile retrieval, protected routes, and logout. Public pages and the authentica
 workspace use separate responsive layouts, with sidebar navigation and
 route-aware breadcrumbs in the workspace. The authenticated dashboard now
 presents personal statistics, a Recharts distribution chart, and recent
-operation metadata from the backend.
+operation metadata from the backend. Authenticated encryption and decryption
+forms now call the existing JCA AES-GCM APIs, with browser key generation,
+input validation, and result display.
 
 The project focuses on:
 
@@ -66,7 +68,8 @@ and post-merge verification has been reported successful.
 Phase 4 (Frontend Development) is in progress. The React and TypeScript
 application under `frontend/` now includes client-side routing, separate public
 and authenticated workspace layouts, a landing page, a not-found page, and
-a functional dashboard and remaining placeholder feature pages.
+a functional dashboard, AES-GCM encryption and decryption forms, and
+remaining history and benchmark placeholders.
 All nine route scenarios were reported working in local browser checks.
 The routing changes have been merged and post-merge build and lint checks
 passed. The frontend now includes an Axios API layer, typed request and
@@ -79,9 +82,11 @@ PR #30. The subsequent layout changes passed production build and ESLint
 and all 16 reported manual layout checks, including authentication regression
 and responsive navigation checks. Layout changes have been squash-merged;
 post-merge npm ci, build (381 ms), lint, and branch cleanup were reported successful.
-The user dashboard now passes all 17 reported manual integration checks,
-production build, and ESLint. Its PR and post-merge checks are next.
-Encryption and decryption interfaces are the next implementation milestone.
+The user dashboard passed all 17 reported manual integration checks and
+post-merge verification (PR #34, `f88ee4f`). The encryption and decryption
+interfaces now pass all 30 reported manual integration checks, production
+build, and ESLint; their PR and post-merge verification are next.
+Full operation history and pagination is the next implementation milestone.
 The application is intended for local development and testing only.
 
 ## Implemented Features
@@ -287,8 +292,9 @@ role administration, or production login rate limiting are implemented.
 - Generated dependencies and build output excluded from version control.
 
 The landing page calls the public status API. Login and registration are
-functional, and the authenticated dashboard displays live data. Encryption,
-decryption, full history, and benchmark pages remain placeholders. Frontend route guards are implemented; backend
+functional, the authenticated dashboard displays live data, and encryption
+and decryption forms are implemented. Full history and benchmark pages remain
+placeholders. Frontend route guards are implemented; backend
 authorization remains enforced independently.
 
 ### Frontend API Integration
@@ -300,7 +306,7 @@ authorization remains enforced independently.
 - Normalized backend JSON errors, HTTP failures, network failures, and timeouts.
 - Landing-page status component with loading, connected, error, and manual retry states, plus cancellation on unmount.
 
-The status endpoint is a basic application liveness check, not a comprehensive dependency readiness check. Registration, login, profile, statistics, and operation history wrappers are integrated; encryption and decryption wrappers await their feature pages; TypeScript interfaces do not perform runtime JSON validation. Do not log or persist access tokens, passwords, cryptographic keys, or request/response bodies.
+The status endpoint is a basic application liveness check, not a comprehensive dependency readiness check. All eight endpoint wrappers are connected to the UI; TypeScript interfaces do not perform runtime JSON validation. Do not log or persist access tokens, passwords, cryptographic keys, or request/response bodies.
 
 ### Frontend Authentication
 
@@ -323,7 +329,7 @@ Reloading the SPA requires signing in again. Logout clears only the frontend ses
 - In-app links preserve the in-memory authentication session when switching between public and workspace layouts. Benchmarks remain public, and authenticated users can return to the dashboard from the public header.
 - All 16 manual layout integration checks were reported passing, including desktop/mobile emulation and authentication regression.
 
-Encryption, decryption, full history, and benchmarks remain placeholders. No backend API or authentication provider changes are required for the layout split.
+Full history and benchmarks remain placeholders. No backend API or authentication provider changes are required for the layout split.
 
 ### Frontend User Dashboard
 
@@ -333,9 +339,22 @@ Encryption, decryption, full history, and benchmarks remain placeholders. No bac
 - Reusable `StatCard`, `OperationDistribution`, and `RecentActivity` components separate presentation from data fetching; shared formatters display numbers, percentages, and timestamps in the browser's local timezone.
 - User information is reused from the authenticated context; dashboard content is remounted when the session token changes.
 - Loading, error, and empty states are implemented. The existing `BackendStatus` component is reused after dashboard data loads, with independent status retry.
-- Dashboard actions navigate to encryption, decryption, and full history pages, which remain placeholders until their respective milestones.
+- Dashboard actions navigate to functional encryption and decryption pages and the full history placeholder.
 
 The dashboard uses existing APIs; no backend API or database schema changes are needed. Statistics and history are separate requests, not a single database snapshot. A failure of either request shows the dashboard error state. The public status endpoint checks application liveness, not database readiness.
+
+### Frontend Encryption and Decryption
+
+- Authenticated `/encrypt` and `/decrypt` pages share `CryptoForm`, with mode-specific input, actions, and result display.
+- `encoding.ts` provides strict standard Base64 decoding (canonical padded or unpadded), byte encoding, and UTF-8 conversion. Invalid Unicode input is rejected; decrypted non-UTF-8 data is displayed as Base64.
+- `cryptoValidation.ts` validates decoded 16-byte keys, nonempty UTF-8 plaintext up to 65,536 bytes, optional UTF-8 AAD up to 4,096 bytes, and decoded payloads of 28–65,564 bytes (up to 87,420 Base64 characters). The server remains authoritative for validation.
+- Encryption keys can be generated with browser `crypto.getRandomValues()` in a secure context, shown or hidden, and explicitly copied. Nonces are generated by the backend.
+- Existing authenticated AES-GCM endpoints perform encryption and decryption. Results can be copied, and users can navigate to the opposite operation or dashboard. Keys and AAD must be retained by the caller; sensitive values are not transferred automatically between pages.
+- A request guard and disabled fieldset prevent concurrent submissions from the same form. Optional `AbortSignal` support cancels the client request on unmount. Input edits and Clear remove stale results and errors; navigation and logout discard form state.
+- Successful operations update dashboard statistics and recent activity when the dashboard is revisited. History and benchmark pages remain placeholders.
+- No new dependencies, backend API changes, or database schema changes are required.
+
+This is a server-side text encryption demonstration, not a zero-knowledge or client-side encryption service. Base64 is an encoding, not encryption. Keys, plaintext and AAD are sent to the backend as applicable; the local HTTP environment must use test data only. Clipboard access can fail and copied values may remain in the system clipboard. Form cleanup is not secure memory erasure, and aborting a client request does not guarantee cancellation or rollback on the server. Duplicate-submission protection is not server-side idempotency. Files, binary input forms, and persistent key management are outside the current scope.
 
 ## Software Architecture
 
@@ -446,8 +465,8 @@ features that have not yet been implemented. Lucide React supplies icons.
 | `/login` | Login | Functional form | Public; authenticated users redirect to dashboard (pending manual check) |
 | `/register` | Register | Functional form | Public; authenticated users redirect to dashboard (pending manual check) |
 | `/dashboard` | Dashboard | Live statistics, distribution chart, recent activity | Authenticated |
-| `/encrypt` | Encryption | Placeholder | Authenticated |
-| `/decrypt` | Decryption | Placeholder | Authenticated |
+| `/encrypt` | Encryption | AES-128-GCM text encryption form | Authenticated |
+| `/decrypt` | Decryption | AES-128-GCM payload decryption form | Authenticated |
 | `/history` | Operation History | Placeholder | Authenticated |
 | `/benchmarks` | Performance Benchmarks | Placeholder | Public |
 | `*` | Not Found | 404 page | Public |
@@ -489,6 +508,18 @@ React page/component
 ```
 
 `src/types/` defines the API contracts. `normalizeApiError` converts errors into a consistent status, code, and message structure. The status component calls `GET /api/v1/status` on mount and manual refresh. The Vite proxy is development-only; production hosting must provide equivalent API routing and an SPA history fallback. The backend independently validates bearer tokens and authorization.
+
+### Frontend Cryptographic Operation Flow
+
+```text
+EncryptPage / DecryptPage -> CryptoForm (mode, authenticated session)
+    -> prepareCryptoInput -> strict Base64 / UTF-8 utilities
+    -> encrypt / decrypt (Bearer JWT, optional AbortSignal)
+    -> POST /api/v1/crypto/encrypt or /crypto/decrypt
+    -> Spring Boot JCA AES-GCM -> successful operation metadata in MariaDB
+    -> result display / explicit clipboard action
+    -> Dashboard (refetch statistics and latest-five metadata on return)
+```
 
 ### API Documentation Architecture
 
@@ -716,12 +747,25 @@ future work.
 | Dashboard integration total | 17/17 passed |
 | Dashboard production build | Passed (513 ms Vite build) |
 | Dashboard ESLint | Passed |
+| Post-merge dashboard npm ci, build and ESLint | Passed (474 ms Vite build; npm audit reported 0 vulnerabilities) |
+| Key generation and form rendering | 5/5 passed |
+| Encryption and decryption round trip | 6/6 passed |
+| Input validation and boundary testing | 7/7 passed |
+| Cryptographic failure handling | 4/4 passed |
+| State management and authentication | 4/4 passed |
+| Dashboard and history integration | 2/2 passed |
+| Encryption/decryption responsive design | 2/2 passed |
+| Encryption/decryption integration total | 30/30 passed |
+| Encryption/decryption production build | Passed (reported) |
+| Encryption/decryption ESLint | Passed (reported) |
 
 Responsive checks were performed using browser viewport/device emulation, not a full physical-device or cross-browser compatibility suite. Post-merge layout verification was reported successful.
 
 The reported dashboard checks used real local AES-GCM API calls: four successful encryptions and two successful decryptions, yielding totals of 6/4/2, distribution percentages of 66.7%/33.3%, and five recent operations in newest-first order. A second test account displayed zero operations. Switching back restored the original account's data; logout prevented access. Stopping Spring Boot produced HTTP 502 through the Vite proxy; the dashboard displayed an error without logging out and recovered after the backend restarted and retry was selected. Responsive checks used browser device emulation. These checks are manual integration verification, not an automated suite or comprehensive security audit.
 
-The dashboard build generated a 718.54 kB minified JavaScript chunk (218.86 kB gzip), up from 343.32 kB (110.72 kB gzip) after the layout merge. Vite reported a chunk-size warning above 500 kB but completed successfully. Bundle analysis, lazy loading, and code splitting are deferred to frontend testing and optimization. The exact Recharts version is recorded in `frontend/package-lock.json`; it was not supplied in the reported console output. Dashboard post-merge verification remains pending.
+The dashboard build generated a 718.54 kB minified JavaScript chunk (218.86 kB gzip), up from 343.32 kB (110.72 kB gzip) after the layout merge. Dashboard PR #34 was squash-merged as `f88ee4f`; post-merge npm ci, Recharts 3.11.3, build (474 ms), ESLint and branch cleanup were verified, with zero vulnerabilities reported by npm audit. The post-merge dashboard bundle was 718.51 kB (218.85 kB gzip); Vite reported a chunk-size warning above 500 kB but completed successfully. Bundle analysis, lazy loading, and code splitting are deferred to Step 4.10. The encryption/decryption build and ESLint were reported passing, but its exact bundle size and build duration were not supplied.
+
+The reported 30 manual encryption/decryption checks cover ASCII and Unicode round trips (including Chinese and emoji), optional AAD, two distinct nonces for repeated identical inputs, key visibility and clipboard, invalid Base64 and key lengths, and empty inputs. Boundary checks cover 65,536-byte plaintext and 4,096-byte AAD, rejecting one byte above each limit; a 65,564-byte payload decrypts successfully, while a 65,565-byte payload is rejected even though both Base64 strings have 87,420 characters. Wrong keys, wrong AAD, tampered ciphertext and tampered tags return HTTP 400 with `DECRYPTION_FAILED` and do not increase successful-operation counts. Tests also cover duplicate submissions during an active request, stale results, navigation/logout cleanup, browser storage, protected routes, and dashboard refresh on return. The reported local scenario finishes with 17 successful operations (10 encryptions, 7 decryptions), with the latest five metadata records returned by the history API. Full history UI testing is deferred to its own milestone. Responsive checks use browser emulation; these are not automated tests, a comprehensive security audit, or cross-browser/physical-device validation. Request cancellation is implemented but dedicated cancellation and race-condition tests remain planned. Post-merge verification for the encryption/decryption milestone is pending.
 
 The outstanding check is redirecting authenticated users away from login and registration during in-app navigation; it is planned for automated frontend tests. Direct URL entry or reload resets the in-memory session and is not a valid way to test that redirect. The expiry check temporarily shortened the frontend session deadline; it did not wait for actual server-side JWT expiry. The HTTP 401 check used an intentionally invalid current session token against the real backend. Temporary test code was removed and normal login was reported successful.
 
@@ -849,7 +893,8 @@ for reproduction commands.
 | UI Styling | Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5 |
 | Icons | Lucide React 1.91.0 |
 | HTTP Client | Axios (version locked in `frontend/package-lock.json`) |
-| Charts | Recharts (version locked in `frontend/package-lock.json`) |
+| Charts | Recharts 3.11.3 |
+| Browser cryptographic utilities | Web Crypto API, TextEncoder/TextDecoder, Base64 |
 | Build Tool | Maven |
 | Build Reproducibility | Maven Wrapper |
 | Backend | Spring Boot 4.2.0, Spring MVC |
@@ -907,6 +952,8 @@ cryptoflow/
 │   │   │   ├── PagePlaceholder.tsx
 │   │   │   ├── WorkspaceHeader.tsx
 │   │   │   ├── WorkspaceSidebar.tsx
+│   │   │   ├── crypto/
+│   │   │   │   └── CryptoForm.tsx
 │   │   │   └── dashboard/
 │   │   │       ├── StatCard.tsx
 │   │   │       ├── OperationDistribution.tsx
@@ -934,6 +981,8 @@ cryptoflow/
 │   │   │   ├── AppRoutes.tsx
 │   │   │   └── ProtectedRoute.tsx
 │   │   ├── utils/
+│   │   │   ├── cryptoValidation.ts
+│   │   │   ├── encoding.ts
 │   │   │   └── formatters.ts
 │   │   ├── App.tsx
 │   │   ├── index.css
@@ -1175,7 +1224,10 @@ cryptoflow/
 - [x] Separate public and authenticated workspace layouts
 - [x] Responsive sidebar navigation, workspace header, and breadcrumbs
 - [x] Layout production build, ESLint, and 16 manual integration checks
-- [ ] Encryption and decryption interface
+- [x] Encryption and decryption interface
+- [x] Base64/UTF-8 utilities, input validation, and secure random key generation
+- [x] Shared crypto form, result display, clipboard, and request cleanup
+- [x] Encryption/decryption production build, ESLint, and 30 manual integration checks
 - [ ] Algorithm benchmarking dashboard
 - [x] Backend API client, typed endpoint wrappers, and Vite proxy
 - [x] Landing-page status component and shared API error normalization
@@ -1307,6 +1359,8 @@ The dashboard loads personal statistics and recent activity after sign-in.
 Use the page Refresh button to reload dashboard data without resetting the
 in-memory session. New accounts have an empty state. See the frontend README
 for authentication and dashboard verification details.
+
+To exercise the browser encryption service, open `/encrypt`, generate a test key or supply a valid Base64 AES-128 key, enter UTF-8 plaintext and optional AAD, and submit. Copy the resulting payload and retain the key and AAD separately before navigating to `/decrypt`. Supply the same key, payload and AAD to recover the original text. Return to the dashboard to verify updated counts and recent metadata. Use test data only; do not put keys or plaintext into saved notes, logs, or screenshots.
 
 ### Configure Secrets and Start the Local Database
 
@@ -1883,6 +1937,12 @@ DTO `toString()` methods. Do not log request or response bodies, and
 do not expose the current service to untrusted networks. Interactive
 API documentation is also intended for local development only; review
 its access controls before any deployment.
+
+The browser UI likewise sends cryptographic inputs to the server. It does not
+persist keys or cryptographic inputs/results in local or session storage.
+Page cleanup is not secure erasure; copied values, DevTools and browser
+extensions may retain sensitive data. Client-side abort and duplicate-submit
+protection do not provide server-side rollback or idempotency.
 
 The database persistence path stores user account data (including password
 hashes) and user-owned operation metadata, not cryptographic inputs or outputs. This metadata is not a complete audit

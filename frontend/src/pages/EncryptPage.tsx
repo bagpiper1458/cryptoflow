@@ -1,12 +1,5 @@
-import { LockKeyhole } from 'lucide-react'
-import PagePlaceholder from '../components/PagePlaceholder'
+import CryptoForm from '../components/crypto/CryptoForm'
 
 export default function EncryptPage() {
-  return (
-    <PagePlaceholder
-      title="Encryption"
-      description="Encrypt your data using AES-128-GCM."
-      icon={LockKeyhole}
-    />
-  )
+  return <CryptoForm mode="encrypt" />
 }

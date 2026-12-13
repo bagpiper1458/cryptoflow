@@ -13,11 +13,13 @@ import type {
 export async function encrypt(
   request: EncryptRequest,
   accessToken: string,
+  signal?: AbortSignal,
 ): Promise<EncryptResponse> {
   const response = await apiClient.post<EncryptResponse>(
     '/crypto/encrypt',
     request,
     {
+      signal,
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
@@ -30,11 +32,13 @@ export async function encrypt(
 export async function decrypt(
   request: DecryptRequest,
   accessToken: string,
+  signal?: AbortSignal,
 ): Promise<DecryptResponse> {
   const response = await apiClient.post<DecryptResponse>(
     '/crypto/decrypt',
     request,
     {
+      signal,
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },

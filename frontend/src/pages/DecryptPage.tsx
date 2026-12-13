@@ -1,12 +1,5 @@
-import { UnlockKeyhole } from 'lucide-react'
-import PagePlaceholder from '../components/PagePlaceholder'
+import CryptoForm from '../components/crypto/CryptoForm'
 
 export default function DecryptPage() {
-  return (
-    <PagePlaceholder
-      title="Decryption"
-      description="Decrypt and authenticate encrypted payloads."
-      icon={UnlockKeyhole}
-    />
-  )
+  return <CryptoForm mode="decrypt" />
 }
