@@ -45,35 +45,39 @@ export async function decrypt(
 }
 
 export async function getOperationHistory(
-  accessToken: string,
-  params: OperationHistoryParams = {},
-): Promise<OperationHistoryResponse> {
-  const response =
-    await apiClient.get<OperationHistoryResponse>(
-      '/crypto/operations',
-      {
-        params,
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
+    accessToken: string,
+    params: OperationHistoryParams = {},
+    signal?: AbortSignal,
+  ): Promise<OperationHistoryResponse> {
+    const response =
+      await apiClient.get<OperationHistoryResponse>(
+        '/crypto/operations',
+        {
+          params,
+          signal,
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
         },
-      },
-    )
+      )
 
-  return response.data
-}
+    return response.data
+  }
 
-export async function getOperationStatistics(
-  accessToken: string,
-): Promise<OperationStatisticsResponse> {
-  const response =
-    await apiClient.get<OperationStatisticsResponse>(
-      '/crypto/statistics',
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
+  export async function getOperationStatistics(
+    accessToken: string,
+    signal?: AbortSignal,
+  ): Promise<OperationStatisticsResponse> {
+    const response =
+      await apiClient.get<OperationStatisticsResponse>(
+        '/crypto/statistics',
+        {
+          signal,
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
         },
-      },
-    )
+      )
 
-  return response.data
-}
+    return response.data
+  }

@@ -24,7 +24,9 @@ the landing page queries the backend status through a Vite development proxy.
 The frontend supports registration, login, in-memory JWT sessions, user
 profile retrieval, protected routes, and logout. Public pages and the authenticated
 workspace use separate responsive layouts, with sidebar navigation and
-route-aware breadcrumbs in the workspace.
+route-aware breadcrumbs in the workspace. The authenticated dashboard now
+presents personal statistics, a Recharts distribution chart, and recent
+operation metadata from the backend.
 
 The project focuses on:
 
@@ -64,7 +66,7 @@ and post-merge verification has been reported successful.
 Phase 4 (Frontend Development) is in progress. The React and TypeScript
 application under `frontend/` now includes client-side routing, separate public
 and authenticated workspace layouts, a landing page, a not-found page, and
-placeholder feature pages.
+a functional dashboard and remaining placeholder feature pages.
 All nine route scenarios were reported working in local browser checks.
 The routing changes have been merged and post-merge build and lint checks
 passed. The frontend now includes an Axios API layer, typed request and
@@ -75,9 +77,11 @@ checks were reported successful. The authenticated login/register redirect
 check remains pending verification. The authentication changes were merged in
 PR #30. The subsequent layout changes passed production build and ESLint
 and all 16 reported manual layout checks, including authentication regression
-and responsive navigation checks. Layout PR and post-merge checks are next.
-Functional dashboard and cryptographic operation interfaces are the next
-implementation milestones.
+and responsive navigation checks. Layout changes have been squash-merged;
+post-merge npm ci, build (381 ms), lint, and branch cleanup were reported successful.
+The user dashboard now passes all 17 reported manual integration checks,
+production build, and ESLint. Its PR and post-merge checks are next.
+Encryption and decryption interfaces are the next implementation milestone.
 The application is intended for local development and testing only.
 
 ## Implemented Features
@@ -283,8 +287,8 @@ role administration, or production login rate limiting are implemented.
 - Generated dependencies and build output excluded from version control.
 
 The landing page calls the public status API. Login and registration are
-functional. Dashboard, encryption, decryption, history, and benchmark pages
-remain placeholders. Frontend route guards are implemented; backend
+functional, and the authenticated dashboard displays live data. Encryption,
+decryption, full history, and benchmark pages remain placeholders. Frontend route guards are implemented; backend
 authorization remains enforced independently.
 
 ### Frontend API Integration
@@ -296,7 +300,7 @@ authorization remains enforced independently.
 - Normalized backend JSON errors, HTTP failures, network failures, and timeouts.
 - Landing-page status component with loading, connected, error, and manual retry states, plus cancellation on unmount.
 
-The status endpoint is a basic application liveness check, not a comprehensive dependency readiness check. Registration, login, and profile wrappers are integrated; the four cryptographic operation and query wrappers await their feature pages; TypeScript interfaces do not perform runtime JSON validation. Do not log or persist access tokens, passwords, cryptographic keys, or request/response bodies.
+The status endpoint is a basic application liveness check, not a comprehensive dependency readiness check. Registration, login, profile, statistics, and operation history wrappers are integrated; encryption and decryption wrappers await their feature pages; TypeScript interfaces do not perform runtime JSON validation. Do not log or persist access tokens, passwords, cryptographic keys, or request/response bodies.
 
 ### Frontend Authentication
 
@@ -319,7 +323,19 @@ Reloading the SPA requires signing in again. Logout clears only the frontend ses
 - In-app links preserve the in-memory authentication session when switching between public and workspace layouts. Benchmarks remain public, and authenticated users can return to the dashboard from the public header.
 - All 16 manual layout integration checks were reported passing, including desktop/mobile emulation and authentication regression.
 
-Dashboard, encryption, decryption, history, and benchmarks remain placeholders. No backend API or authentication provider changes are required for the layout split.
+Encryption, decryption, full history, and benchmarks remain placeholders. No backend API or authentication provider changes are required for the layout split.
+
+### Frontend User Dashboard
+
+- The authenticated dashboard displays the current user's total successful operations, encryption and decryption counts, and the five latest operations.
+- Recharts renders a responsive operation distribution donut chart with counts, percentages, tooltips, and a dedicated zero-operation state.
+- `useDashboard` fetches statistics and the first five history records in parallel, using explicit bearer authentication and `AbortController` cleanup. Refresh and retry reissue both requests.
+- Reusable `StatCard`, `OperationDistribution`, and `RecentActivity` components separate presentation from data fetching; shared formatters display numbers, percentages, and timestamps in the browser's local timezone.
+- User information is reused from the authenticated context; dashboard content is remounted when the session token changes.
+- Loading, error, and empty states are implemented. The existing `BackendStatus` component is reused after dashboard data loads, with independent status retry.
+- Dashboard actions navigate to encryption, decryption, and full history pages, which remain placeholders until their respective milestones.
+
+The dashboard uses existing APIs; no backend API or database schema changes are needed. Statistics and history are separate requests, not a single database snapshot. A failure of either request shows the dashboard error state. The public status endpoint checks application liveness, not database readiness.
 
 ## Software Architecture
 
@@ -429,7 +445,7 @@ features that have not yet been implemented. Lucide React supplies icons.
 | `/` | Home | Landing page with backend status | Public |
 | `/login` | Login | Functional form | Public; authenticated users redirect to dashboard (pending manual check) |
 | `/register` | Register | Functional form | Public; authenticated users redirect to dashboard (pending manual check) |
-| `/dashboard` | Dashboard | Placeholder | Authenticated |
+| `/dashboard` | Dashboard | Live statistics, distribution chart, recent activity | Authenticated |
 | `/encrypt` | Encryption | Placeholder | Authenticated |
 | `/decrypt` | Decryption | Placeholder | Authenticated |
 | `/history` | Operation History | Placeholder | Authenticated |
@@ -691,8 +707,21 @@ future work.
 | Authentication regression | 3/3 passed |
 | Responsive design | 3/3 passed |
 | Layout integration total | 16/16 passed |
+| Post-merge layout npm ci, build and ESLint | Passed (381 ms Vite build; npm audit reported 0 vulnerabilities) |
+| Dashboard rendering and empty state | 4/4 passed |
+| API and data verification | 5/5 passed |
+| Loading, error, and retry | 3/3 passed |
+| Authentication and user isolation | 3/3 passed |
+| Dashboard responsive design | 2/2 passed |
+| Dashboard integration total | 17/17 passed |
+| Dashboard production build | Passed (513 ms Vite build) |
+| Dashboard ESLint | Passed |
 
-Responsive checks were performed using browser viewport/device emulation, not a full physical-device or cross-browser compatibility suite. Post-merge layout verification remains pending.
+Responsive checks were performed using browser viewport/device emulation, not a full physical-device or cross-browser compatibility suite. Post-merge layout verification was reported successful.
+
+The reported dashboard checks used real local AES-GCM API calls: four successful encryptions and two successful decryptions, yielding totals of 6/4/2, distribution percentages of 66.7%/33.3%, and five recent operations in newest-first order. A second test account displayed zero operations. Switching back restored the original account's data; logout prevented access. Stopping Spring Boot produced HTTP 502 through the Vite proxy; the dashboard displayed an error without logging out and recovered after the backend restarted and retry was selected. Responsive checks used browser device emulation. These checks are manual integration verification, not an automated suite or comprehensive security audit.
+
+The dashboard build generated a 718.54 kB minified JavaScript chunk (218.86 kB gzip), up from 343.32 kB (110.72 kB gzip) after the layout merge. Vite reported a chunk-size warning above 500 kB but completed successfully. Bundle analysis, lazy loading, and code splitting are deferred to frontend testing and optimization. The exact Recharts version is recorded in `frontend/package-lock.json`; it was not supplied in the reported console output. Dashboard post-merge verification remains pending.
 
 The outstanding check is redirecting authenticated users away from login and registration during in-app navigation; it is planned for automated frontend tests. Direct URL entry or reload resets the in-memory session and is not a valid way to test that redirect. The expiry check temporarily shortened the frontend session deadline; it did not wait for actual server-side JWT expiry. The HTTP 401 check used an intentionally invalid current session token against the real backend. Temporary test code was removed and normal login was reported successful.
 
@@ -820,6 +849,7 @@ for reproduction commands.
 | UI Styling | Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5 |
 | Icons | Lucide React 1.91.0 |
 | HTTP Client | Axios (version locked in `frontend/package-lock.json`) |
+| Charts | Recharts (version locked in `frontend/package-lock.json`) |
 | Build Tool | Maven |
 | Build Reproducibility | Maven Wrapper |
 | Backend | Spring Boot 4.2.0, Spring MVC |
@@ -841,7 +871,6 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| Charts | Recharts |
 | Frontend Testing | Vitest, React Testing Library |
 | Code Coverage | JaCoCo |
 | CI/CD | GitHub Actions |
@@ -877,12 +906,17 @@ cryptoflow/
 │   │   │   ├── Breadcrumbs.tsx
 │   │   │   ├── PagePlaceholder.tsx
 │   │   │   ├── WorkspaceHeader.tsx
-│   │   │   └── WorkspaceSidebar.tsx
+│   │   │   ├── WorkspaceSidebar.tsx
+│   │   │   └── dashboard/
+│   │   │       ├── StatCard.tsx
+│   │   │       ├── OperationDistribution.tsx
+│   │   │       └── RecentActivity.tsx
 │   │   ├── contexts/
 │   │   │   ├── AuthContext.ts
 │   │   │   └── AuthProvider.tsx
 │   │   ├── hooks/
-│   │   │   └── useAuth.ts
+│   │   │   ├── useAuth.ts
+│   │   │   └── useDashboard.ts
 │   │   ├── layouts/
 │   │   │   ├── PublicLayout.tsx
 │   │   │   └── WorkspaceLayout.tsx
@@ -899,6 +933,8 @@ cryptoflow/
 │   │   ├── routes/
 │   │   │   ├── AppRoutes.tsx
 │   │   │   └── ProtectedRoute.tsx
+│   │   ├── utils/
+│   │   │   └── formatters.ts
 │   │   ├── App.tsx
 │   │   ├── index.css
 │   │   └── main.tsx
@@ -1145,8 +1181,13 @@ cryptoflow/
 - [x] Landing-page status component and shared API error normalization
 - [ ] Final status API and backend recovery acceptance checks
 - [x] Authentication interface and authentication-aware navigation
-- [ ] Personal profile, history, pagination, and statistics dashboard
-- [ ] Error handling and loading states
+- [x] Personal profile and user statistics dashboard
+- [x] Recharts operation distribution and recent activity (latest five)
+- [x] Dashboard loading, error, empty, refresh and retry states
+- [x] Dashboard production build, ESLint, and 17 manual integration checks
+- [ ] Full operation history and pagination
+- [ ] Loading and error handling for remaining feature pages
+- [ ] Frontend bundle analysis and code splitting
 - [ ] Frontend automated testing
 
 ### Phase 5 — Testing Infrastructure and CI/CD
@@ -1262,7 +1303,10 @@ Successful login retrieves the user profile and opens the dashboard. Use
 the workspace sidebar to access protected routes. Use the Benchmarks or Back
 to Home links to visit public pages; the public Dashboard link returns to the
 workspace without losing the session. Refreshing clears the session.
-See the frontend README for authentication verification details.
+The dashboard loads personal statistics and recent activity after sign-in.
+Use the page Refresh button to reload dashboard data without resetting the
+in-memory session. New accounts have an empty state. See the frontend README
+for authentication and dashboard verification details.
 
 ### Configure Secrets and Start the Local Database
 
