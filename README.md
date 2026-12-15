@@ -28,7 +28,9 @@ route-aware breadcrumbs in the workspace. The authenticated dashboard now
 presents personal statistics, a Recharts distribution chart, and recent
 operation metadata from the backend. Authenticated encryption and decryption
 forms now call the existing JCA AES-GCM APIs, with browser key generation,
-input validation, and result display.
+input validation, and result display. The authenticated history page now
+provides server-side pagination, personal statistics, responsive operation
+metadata and independent loading and recovery states.
 
 The project focuses on:
 
@@ -69,7 +71,7 @@ Phase 4 (Frontend Development) is in progress. The React and TypeScript
 application under `frontend/` now includes client-side routing, separate public
 and authenticated workspace layouts, a landing page, a not-found page, and
 a functional dashboard, AES-GCM encryption and decryption forms, and
-remaining history and benchmark placeholders.
+server-side paginated operation history. The benchmark page remains a placeholder.
 All nine route scenarios were reported working in local browser checks.
 The routing changes have been merged and post-merge build and lint checks
 passed. The frontend now includes an Axios API layer, typed request and
@@ -84,9 +86,12 @@ and responsive navigation checks. Layout changes have been squash-merged;
 post-merge npm ci, build (381 ms), lint, and branch cleanup were reported successful.
 The user dashboard passed all 17 reported manual integration checks and
 post-merge verification (PR #34, `f88ee4f`). The encryption and decryption
-interfaces now pass all 30 reported manual integration checks, production
-build, and ESLint; their PR and post-merge verification are next.
-Full operation history and pagination is the next implementation milestone.
+interfaces passed all 30 reported manual integration checks, production
+build and ESLint; PR #36 was squash-merged as `bb0a9ba`, with branch cleanup
+confirmed. Operation history and pagination now pass all 20 reported manual
+integration checks, production build and ESLint; their PR and post-merge
+verification are next. The performance benchmark dashboard is the next
+implementation milestone.
 The application is intended for local development and testing only.
 
 ## Implemented Features
@@ -293,8 +298,8 @@ role administration, or production login rate limiting are implemented.
 
 The landing page calls the public status API. Login and registration are
 functional, the authenticated dashboard displays live data, and encryption
-and decryption forms are implemented. Full history and benchmark pages remain
-placeholders. Frontend route guards are implemented; backend
+and decryption forms and paginated history are implemented. The benchmark
+page remains a placeholder. Frontend route guards are implemented; backend
 authorization remains enforced independently.
 
 ### Frontend API Integration
@@ -329,7 +334,7 @@ Reloading the SPA requires signing in again. Logout clears only the frontend ses
 - In-app links preserve the in-memory authentication session when switching between public and workspace layouts. Benchmarks remain public, and authenticated users can return to the dashboard from the public header.
 - All 16 manual layout integration checks were reported passing, including desktop/mobile emulation and authentication regression.
 
-Full history and benchmarks remain placeholders. No backend API or authentication provider changes are required for the layout split.
+History is functional; benchmarks remain a placeholder. No backend API or authentication provider changes are required for the layout split.
 
 ### Frontend User Dashboard
 
@@ -339,7 +344,7 @@ Full history and benchmarks remain placeholders. No backend API or authenticatio
 - Reusable `StatCard`, `OperationDistribution`, and `RecentActivity` components separate presentation from data fetching; shared formatters display numbers, percentages, and timestamps in the browser's local timezone.
 - User information is reused from the authenticated context; dashboard content is remounted when the session token changes.
 - Loading, error, and empty states are implemented. The existing `BackendStatus` component is reused after dashboard data loads, with independent status retry.
-- Dashboard actions navigate to functional encryption and decryption pages and the full history placeholder.
+- Dashboard actions navigate to functional encryption and decryption pages and the functional operation history page.
 
 The dashboard uses existing APIs; no backend API or database schema changes are needed. Statistics and history are separate requests, not a single database snapshot. A failure of either request shows the dashboard error state. The public status endpoint checks application liveness, not database readiness.
 
@@ -351,10 +356,23 @@ The dashboard uses existing APIs; no backend API or database schema changes are 
 - Encryption keys can be generated with browser `crypto.getRandomValues()` in a secure context, shown or hidden, and explicitly copied. Nonces are generated by the backend.
 - Existing authenticated AES-GCM endpoints perform encryption and decryption. Results can be copied, and users can navigate to the opposite operation or dashboard. Keys and AAD must be retained by the caller; sensitive values are not transferred automatically between pages.
 - A request guard and disabled fieldset prevent concurrent submissions from the same form. Optional `AbortSignal` support cancels the client request on unmount. Input edits and Clear remove stale results and errors; navigation and logout discard form state.
-- Successful operations update dashboard statistics and recent activity when the dashboard is revisited. History and benchmark pages remain placeholders.
+- Successful operations update dashboard statistics, recent activity and history when the corresponding page is revisited. The benchmark page remains a placeholder.
 - No new dependencies, backend API changes, or database schema changes are required.
 
 This is a server-side text encryption demonstration, not a zero-knowledge or client-side encryption service. Base64 is an encoding, not encryption. Keys, plaintext and AAD are sent to the backend as applicable; the local HTTP environment must use test data only. Clipboard access can fail and copied values may remain in the system clipboard. Form cleanup is not secure memory erasure, and aborting a client request does not guarantee cancellation or rollback on the server. Duplicate-submission protection is not server-side idempotency. Files, binary input forms, and persistent key management are outside the current scope.
+
+### Frontend Operation History and Pagination
+
+- Authenticated `/history` displays the current user's successful-operation statistics and paginated metadata, using existing statistics and history APIs.
+- `useOperationHistory` manages independent history and statistics effects, with request keys and `AbortController` cleanup. Page and size changes fetch history only; refresh and retry fetch both endpoints.
+- `OperationTable` renders a semantic table at 640 CSS pixels and above, and compact mobile records below that breakpoint. It displays operation ID, type and local-time timestamp using existing formatters and backend ordering.
+- `Pagination` supports first, previous, numbered, next and last accessible page navigation, with up to five visible numbered buttons. The UI uses one-based page numbers; API page indexes start at zero.
+- Page size defaults to 5, with options 5, 10, 20, 50 and 100. Changing size returns to the first page; refresh preserves page and size. Navigation respects the backend maximum page index of 10,000.
+- Independent loading and error states, empty-account and out-of-range-page states, retry, refresh, and a link to encryption for empty accounts are implemented.
+- History content is keyed by the session token. Leaving the page or switching sessions resets local pagination state; no history state is persisted to browser storage.
+- No new dependencies, backend API changes or database migrations are required.
+
+The backend enforces user ownership and provides newest-first ordering by timestamp and ID. Only successful operation metadata is returned; keys, plaintext, ciphertext and AAD are not stored in operation records. Offset-based pagination can shift when records are added concurrently. Statistics and history are independent requests, not an atomic database snapshot. Page and size are not stored in the URL. Filtering, deletion and export are outside this milestone. Client request cancellation does not guarantee server-side cancellation; dedicated race-condition tests remain planned.
 
 ## Software Architecture
 
@@ -467,7 +485,7 @@ features that have not yet been implemented. Lucide React supplies icons.
 | `/dashboard` | Dashboard | Live statistics, distribution chart, recent activity | Authenticated |
 | `/encrypt` | Encryption | AES-128-GCM text encryption form | Authenticated |
 | `/decrypt` | Decryption | AES-128-GCM payload decryption form | Authenticated |
-| `/history` | Operation History | Placeholder | Authenticated |
+| `/history` | Operation History | Personal statistics and server-side paginated operation metadata | Authenticated |
 | `/benchmarks` | Performance Benchmarks | Placeholder | Public |
 | `*` | Not Found | 404 page | Public |
 
@@ -519,6 +537,18 @@ EncryptPage / DecryptPage -> CryptoForm (mode, authenticated session)
     -> Spring Boot JCA AES-GCM -> successful operation metadata in MariaDB
     -> result display / explicit clipboard action
     -> Dashboard (refetch statistics and latest-five metadata on return)
+```
+
+### Frontend Operation History Flow
+
+```text
+AuthContext -> HistoryPage / HistoryContent (session-keyed)
+    -> useOperationHistory(accessToken, page, size)
+        -> GET /api/v1/crypto/operations?page=0&size=5
+        -> GET /api/v1/crypto/statistics (initial load / refresh / retry)
+    -> StatCard / OperationTable / Pagination
+    -> page or size change: fetch only requested history page
+    -> refresh or retry: fetch history and statistics
 ```
 
 ### API Documentation Architecture
@@ -758,6 +788,14 @@ future work.
 | Encryption/decryption integration total | 30/30 passed |
 | Encryption/decryption production build | Passed (reported) |
 | Encryption/decryption ESLint | Passed (reported) |
+| History rendering and API verification | 4/4 passed |
+| Server-side pagination | 6/6 passed |
+| History loading, error, and retry | 4/4 passed |
+| History authentication and user isolation | 4/4 passed |
+| History responsive design | 2/2 passed |
+| History integration total | 20/20 passed |
+| History production build | Passed (reported) |
+| History ESLint | Passed (reported) |
 
 Responsive checks were performed using browser viewport/device emulation, not a full physical-device or cross-browser compatibility suite. Post-merge layout verification was reported successful.
 
@@ -765,7 +803,11 @@ The reported dashboard checks used real local AES-GCM API calls: four successful
 
 The dashboard build generated a 718.54 kB minified JavaScript chunk (218.86 kB gzip), up from 343.32 kB (110.72 kB gzip) after the layout merge. Dashboard PR #34 was squash-merged as `f88ee4f`; post-merge npm ci, Recharts 3.11.3, build (474 ms), ESLint and branch cleanup were verified, with zero vulnerabilities reported by npm audit. The post-merge dashboard bundle was 718.51 kB (218.85 kB gzip); Vite reported a chunk-size warning above 500 kB but completed successfully. Bundle analysis, lazy loading, and code splitting are deferred to Step 4.10. The encryption/decryption build and ESLint were reported passing, but its exact bundle size and build duration were not supplied.
 
-The reported 30 manual encryption/decryption checks cover ASCII and Unicode round trips (including Chinese and emoji), optional AAD, two distinct nonces for repeated identical inputs, key visibility and clipboard, invalid Base64 and key lengths, and empty inputs. Boundary checks cover 65,536-byte plaintext and 4,096-byte AAD, rejecting one byte above each limit; a 65,564-byte payload decrypts successfully, while a 65,565-byte payload is rejected even though both Base64 strings have 87,420 characters. Wrong keys, wrong AAD, tampered ciphertext and tampered tags return HTTP 400 with `DECRYPTION_FAILED` and do not increase successful-operation counts. Tests also cover duplicate submissions during an active request, stale results, navigation/logout cleanup, browser storage, protected routes, and dashboard refresh on return. The reported local scenario finishes with 17 successful operations (10 encryptions, 7 decryptions), with the latest five metadata records returned by the history API. Full history UI testing is deferred to its own milestone. Responsive checks use browser emulation; these are not automated tests, a comprehensive security audit, or cross-browser/physical-device validation. Request cancellation is implemented but dedicated cancellation and race-condition tests remain planned. Post-merge verification for the encryption/decryption milestone is pending.
+The reported 30 manual encryption/decryption checks cover ASCII and Unicode round trips (including Chinese and emoji), optional AAD, two distinct nonces for repeated identical inputs, key visibility and clipboard, invalid Base64 and key lengths, and empty inputs. Boundary checks cover 65,536-byte plaintext and 4,096-byte AAD, rejecting one byte above each limit; a 65,564-byte payload decrypts successfully, while a 65,565-byte payload is rejected even though both Base64 strings have 87,420 characters. Wrong keys, wrong AAD, tampered ciphertext and tampered tags return HTTP 400 with `DECRYPTION_FAILED` and do not increase successful-operation counts. Tests also cover duplicate submissions during an active request, stale results, navigation/logout cleanup, browser storage, protected routes, and dashboard refresh on return. The reported local scenario finishes with 17 successful operations (10 encryptions, 7 decryptions), with the latest five metadata records returned by the history API. Full history UI testing is recorded in the history milestone below. Responsive checks use browser emulation; these are not automated tests, a comprehensive security audit, or cross-browser/physical-device validation. Request cancellation is implemented but dedicated cancellation and race-condition tests remain planned. Encryption/decryption PR #36 was squash-merged as `bb0a9ba`; the reported branch cleanup confirmed a clean `main` synchronized with `origin/main`. Post-merge build and lint output was not supplied separately.
+
+The reported 20 manual history checks used the existing local backend. The primary test account had 17 successful operations (10 encryptions, 7 decryptions). With size 5, the four pages contain 5, 5, 5 and 2 records; size 10 yields 10 and 7; sizes 20, 50 and 100 each yield one page. Checks covered numbered and directional navigation, disabled boundary buttons, page-size reset, refresh preserving pagination, and no redundant statistics requests on page changes. API responses, metadata ordering, local timestamps, dashboard navigation and omission of sensitive fields were checked.
+
+Slow-network emulation, stopping and restarting Spring Boot, and blocking each API independently in DevTools verified loading, error and recovery behavior. Retry reloads both endpoints. The second test account initially showed an empty history, then gained one successful encryption; the first account retained its 17 operations. Session switching, protected routes and page re-entry were checked. Responsive checks used browser device emulation and horizontal-overflow checks, not physical-device or cross-browser testing. These are reported manual checks, not a comprehensive security audit or automated test suite. Exact history build duration and bundle size were not supplied; PR and post-merge verification remain pending.
 
 The outstanding check is redirecting authenticated users away from login and registration during in-app navigation; it is planned for automated frontend tests. Direct URL entry or reload resets the in-memory session and is not a valid way to test that redirect. The expiry check temporarily shortened the frontend session deadline; it did not wait for actual server-side JWT expiry. The HTTP 401 check used an intentionally invalid current session token against the real backend. Temporary test code was removed and normal login was reported successful.
 
@@ -954,16 +996,20 @@ cryptoflow/
 │   │   │   ├── WorkspaceSidebar.tsx
 │   │   │   ├── crypto/
 │   │   │   │   └── CryptoForm.tsx
-│   │   │   └── dashboard/
-│   │   │       ├── StatCard.tsx
-│   │   │       ├── OperationDistribution.tsx
-│   │   │       └── RecentActivity.tsx
+│   │   │   ├── dashboard/
+│   │   │   │   ├── StatCard.tsx
+│   │   │   │   ├── OperationDistribution.tsx
+│   │   │   │   └── RecentActivity.tsx
+│   │   │   └── history/
+│   │   │       ├── OperationTable.tsx
+│   │   │       └── Pagination.tsx
 │   │   ├── contexts/
 │   │   │   ├── AuthContext.ts
 │   │   │   └── AuthProvider.tsx
 │   │   ├── hooks/
 │   │   │   ├── useAuth.ts
-│   │   │   └── useDashboard.ts
+│   │   │   ├── useDashboard.ts
+│   │   │   └── useOperationHistory.ts
 │   │   ├── layouts/
 │   │   │   ├── PublicLayout.tsx
 │   │   │   └── WorkspaceLayout.tsx
@@ -1237,7 +1283,10 @@ cryptoflow/
 - [x] Recharts operation distribution and recent activity (latest five)
 - [x] Dashboard loading, error, empty, refresh and retry states
 - [x] Dashboard production build, ESLint, and 17 manual integration checks
-- [ ] Full operation history and pagination
+- [x] Full operation history and server-side pagination
+- [x] History page size selection, responsive table and mobile records
+- [x] History independent loading, error, empty, refresh and retry states
+- [x] History production build, ESLint, and 20 manual integration checks
 - [ ] Loading and error handling for remaining feature pages
 - [ ] Frontend bundle analysis and code splitting
 - [ ] Frontend automated testing
@@ -1361,6 +1410,8 @@ in-memory session. New accounts have an empty state. See the frontend README
 for authentication and dashboard verification details.
 
 To exercise the browser encryption service, open `/encrypt`, generate a test key or supply a valid Base64 AES-128 key, enter UTF-8 plaintext and optional AAD, and submit. Copy the resulting payload and retain the key and AAD separately before navigating to `/decrypt`. Supply the same key, payload and AAD to recover the original text. Return to the dashboard to verify updated counts and recent metadata. Use test data only; do not put keys or plaintext into saved notes, logs, or screenshots.
+
+Open `/history` from the sidebar or the dashboard recent activity link. Verify the latest metadata, change Rows per page, navigate across pages, and use the page Refresh button. New accounts show an empty state. See the frontend README for the history verification details.
 
 ### Configure Secrets and Start the Local Database
 
