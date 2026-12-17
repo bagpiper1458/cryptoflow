@@ -35,6 +35,8 @@ The public performance benchmark dashboard visualizes archived JMH
 measurements, matrix preparation and evaluation costs, modeled amortization,
 experimental AES-128 performance, and allocation traffic without contacting
 the backend.
+Route-based lazy loading and automatic code splitting reduce the initial
+JavaScript entry chunk by 60.09% relative to the benchmark dashboard baseline.
 
 The project focuses on:
 
@@ -71,7 +73,9 @@ The 36 previously completed JMH benchmark configurations remain the
 reference performance results. The backend has been merged into `main`
 and post-merge verification has been reported successful.
 
-Phase 4 (Frontend Development) is in progress. The React and TypeScript
+Phase 4 (Frontend Development) has completed implementation and manual
+acceptance for the initial product scope; the final optimization merge and
+post-merge verification remain pending. The React and TypeScript
 application under `frontend/` now includes client-side routing, separate public
 and authenticated workspace layouts, a landing page, a not-found page, and
 a functional dashboard, AES-GCM encryption and decryption forms, and
@@ -81,10 +85,10 @@ The routing changes have been merged and post-merge build and lint checks
 passed. The frontend now includes an Axios API layer, typed request and
 response interfaces, normalized errors, and a live backend status component.
 Post-merge API integration dependency installation, build, and lint passed.
-Frontend authentication is implemented; 18 of 19 manual authentication
-checks were reported successful. The authenticated login/register redirect
-check remains pending verification. The authentication changes were merged in
-PR #30. The subsequent layout changes passed production build and ESLint
+Frontend authentication is implemented; all 19 manual authentication
+checks have now been reported successful, including the previously pending
+authenticated login/register redirect in Step 4.10. The authentication changes
+were merged in PR #30. The subsequent layout changes passed production build and ESLint
 and all 16 reported manual layout checks, including authentication regression
 and responsive navigation checks. Layout changes have been squash-merged;
 post-merge npm ci, build (381 ms), lint, and branch cleanup were reported successful.
@@ -99,8 +103,13 @@ with `origin/main` were confirmed. The public performance benchmark dashboard
 now visualizes 36 configurations and 360 primary measurement observations
 from archived JMH results. Data generation, production build, ESLint, and all
 24 manual benchmark dashboard integration checks were reported successful.
-Benchmark dashboard PR and post-merge checks remain pending. Bundle analysis,
-lazy loading and code splitting are the next frontend milestone.
+Benchmark dashboard PR #40 was squash-merged as `36160ff`; post-merge data
+generation, build, lint, and clean branch cleanup were confirmed. Step 4.10
+adds lazy route imports and route-level Suspense, with a 341.09 kB initial entry
+chunk (110.78 kB gzip) versus the 854.67 kB baseline (252.89 kB gzip). All 20
+final manual production-preview regression checks, production build and ESLint
+were reported successful. The final optimization PR remains pending. Automated
+frontend tests and CI/CD are planned in Phase 5.
 The application is intended for local development and testing only.
 
 ## Implemented Features
@@ -422,6 +431,26 @@ Regeneration transforms archived measurements; it does not rerun JMH.
 Commit the generated data together with intentional source data changes, and
 verify the production build and ESLint after regeneration.
 
+### Frontend Optimization and Lazy Loading
+
+- Home and Not Found remain eagerly imported; Login, Register, Dashboard,
+  Encryption, Decryption, History and Benchmarks use React `lazy(() => import(...))`.
+- Each lazy route is wrapped in a route-level `Suspense` boundary in
+  `AppRoutes.tsx`. The shared `PageLoading.tsx` component uses an accessible
+  status message and a reduced-motion-aware loading indicator.
+- Public and workspace layouts, `ProtectedRoute`, and the in-memory
+  authentication provider remain outside the lazy page boundary, so navigation
+  and session ownership are preserved across route transitions.
+- Vite automatically extracts route-specific and shared dependencies, including
+  the shared Recharts chart chunk and common authentication and crypto forms.
+  No new dependency, manual chunk configuration, warning-limit change,
+  backend endpoint, or database migration was needed.
+
+A loading fallback does not itself handle a failed dynamic import; a dedicated
+chunk-load error recovery policy and automated tests remain future work.
+Production deployment must preserve SPA routing and provide appropriate asset
+and API hosting; Vite preview is a local verification tool, not production hosting.
+
 ## Software Architecture
 
 The matrix multiplication module separates algorithm selection,
@@ -522,14 +551,15 @@ Browser --> App (BrowserRouter / AuthProvider) --> AppRoutes
 ```
 
 Shared design tokens are defined in `frontend/src/index.css` using Tailwind
-CSS `@theme`. `PagePlaceholder` provides consistent temporary content for
-features that have not yet been implemented. Lucide React supplies icons.
+CSS `@theme`. Lucide React supplies icons. Home and Not Found are eager
+imports; the remaining seven routes use dynamic page imports with route-level
+Suspense fallbacks. Layouts and AuthProvider are not lazy page children.
 
 | Route | Page | Current implementation | Access |
 |---|---|---|---|
 | `/` | Home | Landing page with backend status | Public |
-| `/login` | Login | Functional form | Public; authenticated users redirect to dashboard (pending manual check) |
-| `/register` | Register | Functional form | Public; authenticated users redirect to dashboard (pending manual check) |
+| `/login` | Login | Functional form | Public; authenticated users redirect to dashboard (manual redirect check passed) |
+| `/register` | Register | Functional form | Public; authenticated users redirect to dashboard (manual redirect check passed) |
 | `/dashboard` | Dashboard | Live statistics, distribution chart, recent activity | Authenticated |
 | `/encrypt` | Encryption | AES-128-GCM text encryption form | Authenticated |
 | `/decrypt` | Decryption | AES-128-GCM payload decryption form | Authenticated |
@@ -543,7 +573,8 @@ to the public benchmarks page and home without a full reload.
 
 Protected routes redirect unauthenticated visitors to `/login`. Authenticated
 users can navigate to protected pages within the SPA. The login and registration
-forms implement a redirect for authenticated users; its manual check remains pending.
+forms redirect authenticated users to the dashboard; the manual check was
+reported passing during Step 4.10.
 The client-side not-found page does not imply an HTTP 404 response from the
 SPA host. Production hosting will require a history fallback for frontend
 routes, without rewriting backend API requests to the frontend entry point.
@@ -812,13 +843,13 @@ future work.
 | Post-merge routing build and ESLint | Passed |
 | Routing dependency reinstall (`npm ci`) | Passed |
 | API integration production build and ESLint | Passed (reported) |
-| Status API through Vite proxy and browser | Manual acceptance check; not independently confirmed here |
-| Backend stop, retry, and recovery | Manual acceptance check; not independently confirmed here |
+| Status API through Vite proxy and browser | Production preview HTTP 200 and refresh reported passing in Step 4.10 |
+| Backend availability and recovery | Homepage error observed with backend unavailable; status recovered after startup (reported). Dashboard/history stop-and-retry previously passed |
 | Post-merge API integration npm ci, build and lint | Passed |
-| Authentication manual checks | 18/19 passed; one pending |
+| Authentication manual checks | 19/19 passed (redirect verified in Step 4.10) |
 | Unauthenticated access | 4/4 passed |
 | Registration | 4/4 passed |
-| Login and authenticated navigation | 4/5 passed |
+| Login and authenticated navigation | 5/5 passed (initially 4/5; resolved in Step 4.10) |
 | Logout and browser storage | 4/4 passed |
 | Simulated session expiry and rejected-token HTTP 401 | 2/2 passed |
 | Temporary test code removal and normal login | Reported successful |
@@ -867,12 +898,21 @@ future work.
 | Benchmark data generation | 36 configurations / 360 observations (reported) |
 | Benchmark dashboard production build | Passed (reported) |
 | Benchmark dashboard ESLint | Passed (reported) |
+| Lazy loading verification | 3/3 passed |
+| Public routes and authentication | 5/5 passed |
+| Workspace functionality | 6/6 passed |
+| Navigation and session management | 4/4 passed |
+| Responsive design (final regression) | 2/2 passed |
+| Final frontend integration total | 20/20 passed |
+| Optimization production build | Passed (422 ms Vite build) |
+| Optimization ESLint | Passed |
+| Default chunk-size warning | Absent |
 
 Responsive checks were performed using browser viewport/device emulation, not a full physical-device or cross-browser compatibility suite. Post-merge layout verification was reported successful.
 
 The reported dashboard checks used real local AES-GCM API calls: four successful encryptions and two successful decryptions, yielding totals of 6/4/2, distribution percentages of 66.7%/33.3%, and five recent operations in newest-first order. A second test account displayed zero operations. Switching back restored the original account's data; logout prevented access. Stopping Spring Boot produced HTTP 502 through the Vite proxy; the dashboard displayed an error without logging out and recovered after the backend restarted and retry was selected. Responsive checks used browser device emulation. These checks are manual integration verification, not an automated suite or comprehensive security audit.
 
-The dashboard build generated a 718.54 kB minified JavaScript chunk (218.86 kB gzip), up from 343.32 kB (110.72 kB gzip) after the layout merge. Dashboard PR #34 was squash-merged as `f88ee4f`; post-merge npm ci, Recharts 3.11.3, build (474 ms), ESLint and branch cleanup were verified, with zero vulnerabilities reported by npm audit. The post-merge dashboard bundle was 718.51 kB (218.85 kB gzip); Vite reported a chunk-size warning above 500 kB but completed successfully. Bundle analysis, lazy loading, and code splitting are deferred to Step 4.10. The encryption/decryption build and ESLint were reported passing, but its exact bundle size and build duration were not supplied.
+The dashboard build generated a 718.54 kB minified JavaScript chunk (218.86 kB gzip), up from 343.32 kB (110.72 kB gzip) after the layout merge. Dashboard PR #34 was squash-merged as `f88ee4f`; post-merge npm ci, Recharts 3.11.3, build (474 ms), ESLint and branch cleanup were verified, with zero vulnerabilities reported by npm audit. The post-merge dashboard bundle was 718.51 kB (218.85 kB gzip); Vite reported a chunk-size warning above 500 kB but completed successfully. Bundle analysis, lazy loading, and code splitting were subsequently completed in Step 4.10. The encryption/decryption build and ESLint were reported passing, but its exact bundle size and build duration were not supplied.
 
 The reported 30 manual encryption/decryption checks cover ASCII and Unicode round trips (including Chinese and emoji), optional AAD, two distinct nonces for repeated identical inputs, key visibility and clipboard, invalid Base64 and key lengths, and empty inputs. Boundary checks cover 65,536-byte plaintext and 4,096-byte AAD, rejecting one byte above each limit; a 65,564-byte payload decrypts successfully, while a 65,565-byte payload is rejected even though both Base64 strings have 87,420 characters. Wrong keys, wrong AAD, tampered ciphertext and tampered tags return HTTP 400 with `DECRYPTION_FAILED` and do not increase successful-operation counts. Tests also cover duplicate submissions during an active request, stale results, navigation/logout cleanup, browser storage, protected routes, and dashboard refresh on return. The reported local scenario finishes with 17 successful operations (10 encryptions, 7 decryptions), with the latest five metadata records returned by the history API. Full history UI testing is recorded in the history milestone below. Responsive checks use browser emulation; these are not automated tests, a comprehensive security audit, or cross-browser/physical-device validation. Request cancellation is implemented but dedicated cancellation and race-condition tests remain planned. Encryption/decryption PR #36 was squash-merged as `bb0a9ba`; the reported branch cleanup confirmed a clean `main` synchronized with `origin/main`. Post-merge build and lint output was not supplied separately.
 
@@ -887,10 +927,64 @@ public access without authentication, rendering with the backend stopped,
 methodology and browser viewport checks at 1440, 768 and 390 CSS pixels.
 These are manual browser checks, not automated frontend test coverage,
 a new JMH measurement run, or cross-browser/physical-device certification.
-Exact benchmark dashboard build duration and bundle size were not supplied.
-PR and post-merge verification remain pending.
+The benchmark dashboard PR #40 was squash-merged as `36160ff`.
+Post-merge benchmark data generation, production build (495 ms Vite build),
+ESLint and clean branch cleanup were confirmed. The baseline entry chunk was
+854.67 kB minified (252.89 kB gzip); CSS was 24.31 kB (5.28 kB gzip).
+Vite warned that a chunk exceeded 500 kB. This is the pre-optimization baseline.
 
-The outstanding check is redirecting authenticated users away from login and registration during in-app navigation; it is planned for automated frontend tests. Direct URL entry or reload resets the in-memory session and is not a valid way to test that redirect. The expiry check temporarily shortened the frontend session deadline; it did not wait for actual server-side JWT expiry. The HTTP 401 check used an intentionally invalid current session token against the real backend. Temporary test code was removed and normal login was reported successful.
+The previously outstanding authenticated login/register redirect check was
+reported passing during Step 4.10's production-preview navigation regression
+using same-document browser history. Authentication manual acceptance is now
+19/19; the later redirect check is also part of the 20/20 final frontend
+regression checks. Direct URL entry or reload resets the in-memory session
+and is not a valid way to test an authenticated redirect. The expiry check temporarily shortened the frontend session deadline; it did not wait for actual server-side JWT expiry. The HTTP 401 check used an intentionally invalid current session token against the real backend. Temporary test code was removed and normal login was reported successful.
+
+### Frontend optimization verification and bundle measurements
+
+| Metric | Before (PR #40 baseline) | After lazy loading |
+|---|---:|---:|
+| Entry JavaScript (minified) | 854.67 kB | 341.09 kB |
+| Entry JavaScript (gzip) | 252.89 kB | 110.78 kB |
+| Largest emitted JS chunk (minified) | 854.67 kB | 357.95 kB |
+| CSS (minified) | 24.31 kB | 24.39 kB |
+| CSS (gzip) | 5.28 kB | 5.32 kB |
+| Total emitted JS (approximate sum) | 854.67 kB | 864.10 kB |
+| Total emitted JS gzip (approximate sum) | 252.89 kB | 263.98 kB |
+| Vite build time (one observed run) | 495 ms | 422 ms |
+| Default 500 kB chunk-size warning | Present | Absent |
+
+The minified entry chunk decreased by **60.09%** and gzip entry chunk by
+**56.19%**. The largest emitted JavaScript chunk is the 357.95 kB shared
+`CategoricalChart` chunk; the benchmark feature chunk is 102.96 kB.
+The overall emitted JavaScript size increased slightly; the performance benefit
+is deferring nonessential JavaScript from the initial page load. These are
+bundle-size comparisons, not measured page-load-time or throughput improvements.
+Build timings are individual observations, not a controlled benchmark.
+
+A local production-preview browser check with cache disabled showed one
+initial JavaScript request (HTTP 200, approximately 341 kB resource and
+110 kB transferred). No benchmark, dashboard, chart, crypto form or history
+chunks were loaded on the homepage. In-app navigation to Benchmarks then
+requested its feature and shared chart chunks (HTTP 200; approximately
+29 kB and 103 kB transferred). Slow-network emulation confirmed the route
+loading fallback and preserved header. The initial homepage status API
+returned HTTP 502 while the backend was unavailable; subsequent status
+HTTP 200 and refresh were reported after starting the local backend.
+
+All 20 final manual acceptance checks were reported passing against the
+production build served by Vite preview on port 4173. The checks covered
+initial and on-demand JS requests, loading fallback under throttling, public
+routes, real local registration/login/profile and status APIs, protected
+routes, encryption/decryption round trip and rejection of incorrect AAD,
+paginated history and consistent statistics, navigation across layouts,
+authenticated redirects, reload/logout behavior and browser storage, and
+responsive layouts at desktop/tablet/mobile viewport sizes. The earlier
+authentication redirect check was resolved in this milestone. These are
+manual regression scenarios, not an automated test suite, load benchmark,
+security audit or comprehensive device/browser compatibility certification.
+No new JMH measurement run was conducted. The optimization PR and post-merge
+verification remain pending.
 
 The 251 backend tests are unchanged; they were not rerun for frontend-only changes. Frontend automated unit, integration,
 and browser end-to-end tests remain planned; build and lint checks are not
@@ -1079,6 +1173,7 @@ cryptoflow/
 │   │   │   ├── AuthForm.tsx
 │   │   │   ├── BackendStatus.tsx
 │   │   │   ├── Breadcrumbs.tsx
+│   │   │   ├── PageLoading.tsx
 │   │   │   ├── PagePlaceholder.tsx
 │   │   │   ├── WorkspaceHeader.tsx
 │   │   │   ├── WorkspaceSidebar.tsx
@@ -1355,8 +1450,8 @@ cryptoflow/
 - [x] Manual verification of nine route scenarios
 - [x] Frontend authentication and protected routes
 - [x] In-memory JWT session, profile retrieval, logout, and expiry/401 handling
-- [x] 18 manual authentication checks passed
-- [ ] Authenticated login/register redirect test (automated verification planned)
+- [x] 19/19 manual authentication checks passed
+- [x] Authenticated login/register redirect manually verified in Step 4.10
 - [x] Separate public and authenticated workspace layouts
 - [x] Responsive sidebar navigation, workspace header, and breadcrumbs
 - [x] Layout production build, ESLint, and 16 manual integration checks
@@ -1370,7 +1465,8 @@ cryptoflow/
 - [x] Benchmark dashboard production build, ESLint, and 24 manual integration checks
 - [x] Backend API client, typed endpoint wrappers, and Vite proxy
 - [x] Landing-page status component and shared API error normalization
-- [ ] Final status API and backend recovery acceptance checks
+- [x] Production preview status API and refresh acceptance checks
+- [x] Backend unavailable status display and dashboard/history recovery verification
 - [x] Authentication interface and authentication-aware navigation
 - [x] Personal profile and user statistics dashboard
 - [x] Recharts operation distribution and recent activity (latest five)
@@ -1380,14 +1476,17 @@ cryptoflow/
 - [x] History page size selection, responsive table and mobile records
 - [x] History independent loading, error, empty, refresh and retry states
 - [x] History production build, ESLint, and 20 manual integration checks
-- [ ] Final cross-feature loading and error-state regression checks
-- [ ] Frontend bundle analysis and code splitting
-- [ ] Frontend automated testing
+- [x] Final scoped cross-feature manual regression checks (20/20 passed)
+- [x] Frontend bundle analysis and route-based code splitting
+- [x] Route-level Suspense fallback and production preview verification
+- [ ] Optimization PR merge and post-merge verification
 
 ### Phase 5 — Testing Infrastructure and CI/CD
 
 - [x] Backend unit testing with JUnit and Mockito
 - [x] MariaDB integration testing with Testcontainers
+- [ ] Frontend automated unit, integration and browser end-to-end testing
+- [ ] Dedicated error/recovery and cancellation race-condition regression coverage
 - [ ] Code coverage reporting with JaCoCo
 - [ ] GitHub Actions CI pipeline
 - [ ] Automated build and test verification
@@ -1481,6 +1580,23 @@ On Windows PowerShell, use `npm.cmd run build` and `npm.cmd run lint`.
 The production assets are generated in `frontend/dist/`. Return to the
 repository root before running Maven or Docker Compose commands.
 See [frontend documentation](frontend/README.md) for details.
+
+To inspect the actual production build locally (instead of serving development modules),
+run the preview command from `frontend/` after building:
+
+```bash
+npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
+```
+
+On Windows PowerShell use `npm.cmd run preview -- --host 127.0.0.1 --port 4173 --strictPort`.
+Open http://127.0.0.1:4173/. For local API integration, keep MariaDB and Spring Boot
+running separately and verify the status endpoint returns HTTP 200 through the proxy.
+Vite preview is intended for local testing, not deployment. To verify code splitting,
+open DevTools Network, select JS, disable cache, refresh the homepage, and then
+navigate to Benchmarks using an in-app link. Check the entry request, then the
+on-demand benchmark and chart requests. Test the route fallback with slow-network
+emulation, then restore normal throttling.
+
 With Vite and Spring Boot running, verify the proxy from another terminal:
 
 ```powershell
