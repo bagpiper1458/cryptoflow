@@ -54,7 +54,8 @@ jobs:
           --batch-mode
           --no-transfer-progress
           clean verify
-            - name: Verify backend coverage files
+
+      - name: Verify backend coverage files
         shell: bash
         run: |
           for file in \
@@ -130,7 +131,7 @@ jobs:
       - name: Run frontend tests and coverage
         run: npm run test:coverage
 
-            - name: Verify frontend coverage files
+      - name: Verify frontend coverage files
         shell: bash
         run: |
           for file in \
