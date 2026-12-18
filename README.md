@@ -65,7 +65,7 @@ Phase 3 (Backend Engineering) is complete for the initial product scope.
 The eight REST endpoints, Spring Security, BCrypt password hashing,
 JWT authentication, user-owned operation metadata, personal queries,
 and interactive OpenAPI 3.1 documentation are implemented.
-The current local baseline is **251 passing automated tests** (zero failures,
+The current backend baseline is **251 passing automated tests** (zero failures,
 errors, or skipped tests), including real MariaDB integration tests,
 security tests, and OpenAPI contract checks. Swagger UI manual acceptance
 and post-security JMH smoke checks have been reported successful.
@@ -118,9 +118,21 @@ backend tests still pass, HTML and XML coverage reports are generated,
 and all five JMH profile compatibility checks were reported passing.
 The initial backend coverage baseline is 95.88% instructions,
 95.06% lines, 83.50% branches, 93.51% methods, and 100% classes.
-Coverage is currently informational: minimum-coverage enforcement and
-frontend automated tests and CI/CD remain planned. The Step 5.1 pull
-request and post-merge verification are pending.
+Step 5.1 was squash-merged in PR #44 as `0737d2c`; post-merge coverage
+matched the baseline and branch cleanup confirmed a clean `main`.
+
+Step 5.2 introduces Vitest 5.1.2 and V8 coverage for the three frontend
+utility modules. All 85 frontend unit tests passed (31 encoding, 34
+cryptographic input validation, and 20 formatting tests). The reported
+coverage run achieved 100% statements, branches, functions, and lines
+within `frontend/src/utils/`. The backend and frontend suites together
+contain **336 passing automated tests** across their latest reported runs;
+the backend suite was last verified separately in Step 5.1. Frontend
+production build and ESLint passed, and the test artifacts are ignored.
+The Step 5.2 pull request and post-merge verification are pending.
+Component integration, browser end-to-end tests, CI/CD, and coverage-based
+quality gates remain planned. The utility coverage result does not measure
+the entire frontend.
 
 The application is intended for local development and testing only.
 
@@ -755,6 +767,8 @@ and regression testing through automated verification.
 - Default-deny authorization, nonexistent-user rejection and security error contracts.
 - Cross-user isolation, spoofed query ID rejection, pagination and per-user statistics.
 - OpenAPI bearer security scheme and public/protected operation contract testing.
+- Frontend utility unit and parameterized testing with Vitest.
+- Browser API mocking for secure-context key generation and V8 coverage reporting.
 
 ### Verification Results
 
@@ -767,7 +781,7 @@ and regression testing through automated verification.
 | AES MixColumns | Known-answer test vector |
 | Randomized testing | Fixed random seeds |
 
-### Current Test Results
+### Current Backend Test Results
 
 | Test Suite | Tests |
 |---|---:|
@@ -799,7 +813,7 @@ and regression testing through automated verification.
 | User Query Integration Tests | 11 |
 | **Total** | **251** |
 
-All 251 automated tests pass in the reported local test run
+All 251 backend automated tests pass in the reported local test run
 (0 failures, 0 errors, 0 skipped).
 
 Additional verification includes:
@@ -908,6 +922,60 @@ gates are planned for Step 5.6.
 
 See [Generate Backend Coverage Reports](#generate-backend-coverage-reports)
 for commands.
+
+### Frontend Unit Testing and Coverage (Vitest)
+
+Step 5.2 adds Vitest 5.1.2 and `@vitest/coverage-v8` 5.1.2 as development
+dependencies. The standalone `frontend/vitest.config.ts` uses the Node
+test environment, discovers `src/utils/**/*.test.ts`, and restricts
+coverage to utility source files, excluding test files. These tests do
+not require a running browser, Spring Boot, or MariaDB. The TypeScript
+and production Vite configurations remain unchanged.
+
+| Source module | Passing tests | Statements | Branches | Functions | Lines |
+|---|---:|---:|---:|---:|---:|
+| `encoding.ts` | 31 | 100% | 100% | 100% | 100% |
+| `cryptoValidation.ts` | 34 | 100% | 100% | 100% | 100% |
+| `formatters.ts` | 20 | 100% | 100% | 100% | 100% |
+| **Total (three utility modules)** | **85** | **100%** | **100%** | **100%** | **100%** |
+
+The local final coverage run reported three passing test files, 85/85
+passing tests and a total duration of 263 ms (individual test file timings
+9 ms for encoding, 65 ms for validation, and 6 ms for formatting). These
+are observations of one test execution, not application performance benchmarks.
+
+The tests cover all 256 byte values, canonical padded and unpadded Base64,
+malformed Base64 and noncanonical encodings, UTF-8 byte lengths, multilingual
+text, emoji, BOM preservation, invalid Unicode and invalid UTF-8. Crypto
+validation tests check the exact 16-byte AES key, required plaintext and its
+65,536-byte limit, 28–65,564-byte payload bounds (including distinct decoded
+lengths with the same Base64 length), optional AAD and its 4,096-byte limit,
+normalization, and secure-context requirements. Key generation uses a
+deterministic Web Crypto mock that verifies interaction and output shape,
+not cryptographic randomness or actual encryption. Formatting tests cover
+US English numeric formatting, local and equivalent offset timestamps,
+invalid dates, percentage rounding, and zero denominators.
+
+| Verification | Reported result |
+|---|---|
+| Frontend unit suite | 85/85 passed |
+| Utility coverage | 100% statements, branches, functions and lines |
+| Production build and ESLint | Passed |
+| Coverage artifact ignore rules | Verified |
+| Frontend feature source, backend and archived JMH data | Unchanged in reported Git diff |
+
+The 100% figure applies only to `encoding.ts`, `cryptoValidation.ts` and
+`formatters.ts` under `frontend/src/utils/`. It is not whole-frontend
+coverage or a security guarantee. React components, hooks, API interactions
+and browser end-to-end behavior require separate automated tests. The V8
+coverage configuration generates text, HTML, JSON and LCOV output; generated
+`coverage/` and `.vitest/` directories are excluded from Git and ESLint.
+
+The 251 previously verified backend tests plus these 85 frontend tests give
+336 passing tests across the respective reported suites; they were not
+executed in one combined test run. See [Run Frontend Unit Tests](#run-frontend-unit-tests)
+for reproduction commands. Coverage reporting is informational at this stage;
+minimum thresholds and CI enforcement remain planned.
 
 ### Frontend Verification
 
@@ -1072,9 +1140,10 @@ gzip, and the largest emitted JS chunk remained 357.95 kB minified; the
 default 500 kB warning was absent.
 
 The 251 backend tests were unchanged during frontend-only development and
-were rerun successfully during Step 5.1 with JaCoCo enabled. Frontend
-automated unit, integration, and browser end-to-end tests remain planned;
-build and lint checks are not substitutes for these tests.
+were rerun successfully during Step 5.1 with JaCoCo enabled. Step 5.2
+adds 85 frontend utility unit tests; component integration and browser
+end-to-end tests remain planned. Build and lint checks are not substitutes
+for these tests.
 
 ## Performance Benchmarking
 
@@ -1195,6 +1264,8 @@ for reproduction commands.
 | Frontend Build Tool | Vite 8.4.2 |
 | Frontend Toolchain | Node.js 26.15.0, npm 11.21.3 |
 | Frontend Linting | ESLint 10.17.0 |
+| Frontend Unit Testing | Vitest 5.1.2 |
+| Frontend Utility Coverage | @vitest/coverage-v8 5.1.2 |
 | Frontend Routing | React Router 8.5.4 |
 | UI Styling | Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5 |
 | Icons | Lucide React 1.91.0 |
@@ -1223,8 +1294,8 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| Frontend Testing | Vitest, React Testing Library, MSW |
-| Frontend Coverage and E2E Testing | Vitest coverage, Playwright |
+| Frontend Component Integration Testing | React Testing Library, MSW |
+| Browser End-to-End Testing | Playwright |
 | CI/CD | GitHub Actions |
 | Application Containerization | Docker |
 | Reverse Proxy | Nginx |
@@ -1300,8 +1371,11 @@ cryptoflow/
 │   │   │   └── ProtectedRoute.tsx
 │   │   ├── utils/
 │   │   │   ├── cryptoValidation.ts
+│   │   │   ├── cryptoValidation.test.ts
 │   │   │   ├── encoding.ts
-│   │   │   └── formatters.ts
+│   │   │   ├── encoding.test.ts
+│   │   │   ├── formatters.ts
+│   │   │   └── formatters.test.ts
 │   │   ├── App.tsx
 │   │   ├── index.css
 │   │   └── main.tsx
@@ -1310,6 +1384,7 @@ cryptoflow/
 │   ├── package.json
 │   ├── package-lock.json
 │   ├── vite.config.ts
+│   ├── vitest.config.ts
 │   ├── eslint.config.js
 │   ├── tsconfig.json
 │   ├── tsconfig.app.json
@@ -1575,8 +1650,11 @@ cryptoflow/
 - [x] Step 5.1 — JaCoCo backend code coverage reporting (HTML and XML)
 - [x] Step 5.1 — Establish initial coverage baseline; existing 251 tests pass
 - [x] Step 5.1 — Isolate coverage from JMH profile; 5/5 compatibility checks
-- [ ] Step 5.1 — Pull request merge and post-merge verification
-- [ ] Step 5.2 — Frontend unit testing with Vitest
+- [x] Step 5.1 — Pull request merge and post-merge verification (#44)
+- [x] Step 5.2 — Frontend unit testing with Vitest and V8 coverage
+- [x] Step 5.2 — 85/85 utility tests passed; 100% coverage of three utility modules
+- [x] Step 5.2 — Production build, ESLint and coverage artifact ignore rules verified
+- [ ] Step 5.2 — Pull request merge and post-merge verification
 - [ ] Step 5.3 — React Testing Library and MSW component integration tests
 - [ ] Step 5.4 — Playwright browser end-to-end testing
 - [ ] Dedicated error/recovery and cancellation race-condition regression coverage
@@ -1717,6 +1795,38 @@ Open `/history` from the sidebar or the dashboard recent activity link. Verify t
 
 Open `/benchmarks` to view the archived matrix and AES performance results.
 This public route works even when Spring Boot and MariaDB are stopped.
+
+### Run Frontend Unit Tests
+
+From the repository root, install locked frontend dependencies and run the
+utility test suite. These tests use the Node environment and do not require
+the Vite development server, Spring Boot, or MariaDB.
+
+Windows (PowerShell):
+
+```powershell
+cd frontend
+npm.cmd ci
+npm.cmd test
+npm.cmd run test:coverage
+Start-Process (Resolve-Path coverage/index.html).Path
+```
+
+Linux / macOS:
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run test:coverage
+```
+
+Use `npm run test:watch` (Windows: `npm.cmd run test:watch`) for interactive
+watch mode. The coverage command writes `coverage/index.html`,
+`coverage/coverage-final.json` and `coverage/lcov.info` in the frontend
+directory. These generated artifacts are not committed. The current
+scope is utility code only; see the [frontend coverage baseline](#frontend-unit-testing-and-coverage-vitest)
+and [frontend README](frontend/README.md) for details.
 
 ### Configure Secrets and Start the Local Database
 
