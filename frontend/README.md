@@ -532,8 +532,24 @@ responsive layouts at desktop/tablet/mobile viewport sizes. The earlier
 authentication redirect check was resolved in this milestone. These are
 manual regression scenarios, not an automated test suite, load benchmark,
 security audit or comprehensive device/browser compatibility certification.
-No new JMH measurement run was conducted. The optimization PR and post-merge
-verification remain pending.
+No new formal JMH measurements were conducted during frontend optimization.
+Optimization PR #42 was squash-merged as `a09f1db`. Post-merge verification
+on `main` confirmed `npm ci` (237 packages installed, zero vulnerabilities
+reported by npm audit), regeneration of 36 configurations from 360 primary
+measurement observations, production build (513 ms Vite build), ESLint, and
+branch cleanup. The post-merge entry chunk was 341.08 kB minified / 110.77 kB
+gzip, and the largest emitted JS chunk remained 357.95 kB minified; the
+default 500 kB warning was absent.
+
+### Testing scope
+
+Step 5.1 introduces JaCoCo backend coverage reporting in the root Maven
+project. All 251 existing backend tests still pass, and JMH profile
+compatibility was reported passing. JaCoCo does not measure React or
+TypeScript coverage. Vitest unit tests, React Testing Library/MSW component
+integration tests, and Playwright browser end-to-end tests are planned for
+Phase 5. See the [backend coverage baseline](../README.md#backend-code-coverage-jacoco)
+for backend results and report-generation instructions.
 
 ## Development Status
 
@@ -575,7 +591,9 @@ verification remain pending.
 - [x] Archived JMH dataset generator and static public route
 - [x] Matrix, AES, amortization, memory allocation and methodology visualizations
 - [x] Benchmark dashboard production build, ESLint, and 24 manual integration checks
-- [ ] Optimization PR merge and post-merge verification
-- [ ] Frontend automated testing (Phase 5)
+- [x] Optimization PR merge and post-merge verification (#42)
+- [ ] Step 5.2 — Frontend unit testing with Vitest
+- [ ] Step 5.3 — React Testing Library and MSW component integration tests
+- [ ] Step 5.4 — Playwright browser end-to-end testing
 
 See the [main project documentation](../README.md) for backend architecture, API documentation, and cryptographic benchmark results.
