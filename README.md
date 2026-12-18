@@ -129,15 +129,28 @@ the utility suite passed again during Step 5.3.
 Step 5.3 adds React Testing Library, user-event, jest-dom, jsdom and MSW
 component integration testing. The 107 new tests cover backend status,
 authentication, cryptographic forms, dashboard and paginated history.
-All eight frontend test files (192 tests) were reported passing, with
-75.35% statements, 76.98% branches, 62.84% functions and 75.53% lines
-across the expanded frontend coverage scope. The three utilities retain
-100% coverage. Together with the 251 previously verified backend tests,
-there are **443 passing automated tests** across separate reported runs.
-Frontend production build, ESLint and artifact ignore checks were
-reported successful; the Step 5.3 pull request and post-merge checks
-remain pending. Browser end-to-end testing, CI/CD and coverage-based
-quality gates remain planned.
+All eight Vitest test files (192 tests) passed, with 75.35% statements,
+76.98% branches, 62.84% functions and 75.53% lines across the expanded
+frontend coverage scope; the three utilities retain 100% coverage.
+PR #48 was squash-merged as `1c79fca`; post-merge regression and branch
+cleanup were reported successful.
+
+Step 5.4 adds Playwright 1.66.1 real-browser end-to-end testing against a
+dedicated local Spring Boot and MariaDB environment. The suite contains
+75 passing Chromium tests across seven spec files, covering public routes,
+registration and authentication, AES-128-GCM round trips and failure handling,
+dashboard/history and server-side pagination, user isolation, and responsive
+layouts. Final regression on `feat/frontend-e2e-testing` was reported
+successful: 251 backend JUnit tests, 192 frontend Vitest tests and 75 Playwright
+tests, for **518 passing automated tests** across three separate suites.
+Clean dependency installation, benchmark data generation (36 configurations,
+360 observations), production build, ESLint, Git whitespace and artifact
+tracking checks were reported successful. The V8 report matches the Step 5.3
+baseline; E2E execution is not included in that coverage report. No new
+backend coverage percentages are asserted for this regression.
+The Step 5.4 pull request and post-merge verification remain pending.
+CI/CD, coverage-based quality gates and broader security, concurrency and
+cross-browser testing remain planned.
 
 The application is intended for local development and testing only.
 
@@ -777,6 +790,8 @@ and regression testing through automated verification.
 - React Testing Library, user-event and jsdom component integration tests.
 - MSW HTTP response mocking, request assertions, independent loading/error
   states, pagination efficiency, cancellation signals and session lifecycle verification.
+- Playwright Chromium browser E2E tests with real HTTP requests, a dedicated
+  MariaDB database, Spring Boot, JWT authentication and viewport checks.
 
 ### Verification Results
 
@@ -861,8 +876,8 @@ legacy anonymous records during migration, correct ownership of new records,
 and Swagger login/authorize/crypto/dashboard flows. JMH smoke regression
 checks after Spring Security integration were reported successful; these
 are not new formal performance measurements. Dedicated concurrency testing,
-load testing, automated browser E2E testing and security auditing remain
-future work.
+load testing and security auditing remain future work. Step 5.4 adds a
+separate real-browser E2E suite.
 
 ### Backend Code Coverage (JaCoCo)
 
@@ -997,8 +1012,9 @@ payloads are synthetic, not real JWTs or AES-GCM results. Dashboard chart
 rendering is mocked while the real distribution calculation and chart-data
 selection are exercised. Responsive DOM content is checked, but native
 layout, actual clipboard permissions, browser rendering and real backend
-authorization are not established by these tests. Browser E2E and further
-race-condition regression work remain planned.
+authorization are not established by these mocked tests. Step 5.4
+provides separate real-browser integration tests; further cancellation
+and race-condition regression work remains planned.
 
 | Test file (relative to `frontend/src/`) | Passing tests |
 |---|---:|
@@ -1012,10 +1028,11 @@ race-condition regression work remain planned.
 | `pages/HistoryPage.test.tsx` | 26 |
 | **Total (8 files)** | **192** |
 
-The five new component/integration suites contribute 107 tests; all 85
-existing utility tests continue to pass. Together with the 251 backend
-tests last verified separately in Step 5.1, the project has 443 passing
-automated tests across the latest reported runs, not one combined run.
+The five component/integration suites contribute 107 tests; all 85
+utility tests continue to pass. Step 5.4 regression reconfirmed the 192
+Vitest tests and added 75 real-browser Playwright tests. Together with the
+251 backend JUnit tests, 518 tests passed across three separate suites,
+not one combined runner.
 
 - Backend status: loading, connected/unexpected responses, error mapping,
   retry and request cleanup.
@@ -1061,8 +1078,10 @@ components and all three utility modules recorded 100% for the four
 reported metrics. HistoryPage recorded 91.3% statement/line, 93.93% branch
 and 100% function coverage. App/entry-point composition, public pages
 (including the benchmark dashboard), layouts and some navigation
-components remain untested by the automated suite. Coverage is not a
-proof of correctness, security or complete browser behavior. The broader
+components remain outside direct Vitest coverage. Playwright exercises
+selected browser routes and layouts separately; its execution is not
+instrumented by the V8 report. Coverage is not proof of correctness,
+security or complete browser behavior. The broader
 scope is not directly comparable with Step 5.2's utility-only baseline.
 
 Final local verification: 192/192 frontend tests reported passing,
@@ -1072,13 +1091,89 @@ whitespace errors. Coverage output, dependencies, production build
 artifacts and `.env` are ignored and not tracked. The reported changes
 are limited to frontend development dependencies, Vitest configuration
 and test files; no backend, Maven or archived benchmark changes were
-reported. Clean-install output for this milestone and post-merge
-verification are not yet recorded. Coverage remains informational; CI
-and enforced thresholds are planned.
+reported. Step 5.3 PR #48 was squash-merged as `1c79fca`; post-merge
+regression and branch cleanup were reported successful. Step 5.4 final
+verification reconfirmed the 192 tests and the same V8 coverage values.
+Coverage remains informational; CI and enforced thresholds are planned.
 
 See [Run Frontend Automated Tests](#run-frontend-automated-tests) for
 reproduction commands and [frontend README](frontend/README.md) for
 the frontend test layout and usage.
+
+### Browser End-to-End Testing (Playwright)
+
+Step 5.4 installs `@playwright/test` 1.66.1 and Chromium. Unlike the
+Vitest/jsdom/MSW suites, these tests use an actual Chromium browser,
+the React application, the real Spring Boot HTTP API, JWT authentication,
+Flyway migrations and MariaDB persistence. API requests used to seed
+synthetic users/operations also go through the real backend.
+
+| Spec (relative to `frontend/e2e/`) | Passing tests | Verification |
+|---|---:|---|
+| `smoke.spec.ts` | 2 | Status API via proxy and homepage connectivity |
+| `public-routes.spec.ts` | 17 | Public navigation, static benchmarks, not-found route, protected routes and unauthenticated API rejection |
+| `authentication.spec.ts` | 14 | Registration validation, duplicate username, login/profile, JWT header, SPA redirects, logout, reload and browser storage |
+| `crypto.spec.ts` | 16 | Key generation/visibility, ASCII and Unicode round trips, distinct nonce samples, input rejection, wrong key/AAD, tampering, form cleanup and statistics |
+| `dashboard-history.spec.ts` | 12 | Empty/populated views, distribution, latest five operations, server-side pagination, page size reset, refresh and metadata scope |
+| `user-isolation.spec.ts` | 6 | Per-user statistics and history, pagination, account switching, separate browser contexts and operation ownership |
+| `responsive.spec.ts` | 8 | Public routes at 390/768/1440 CSS pixels, mobile dashboard and crypto, cards/table, overflow and navigation/session preservation |
+| **Total (7 files)** | **75** | **Reported passing** |
+
+| Automated suite | Tests passing in final reported regression |
+|---|---:|
+| Backend JUnit / Spring Boot / Testcontainers | 251 |
+| Frontend Vitest utility unit tests | 85 |
+| Frontend Vitest component integration tests | 107 |
+| Playwright browser E2E | 75 |
+| **Total across separate suites** | **518** |
+
+Shared helpers in `frontend/e2e/helpers/` generate unique synthetic
+accounts, sign in through the browser, verify HTTP responses and real
+Bearer authorization, exercise encryption/decryption and prepare metadata
+through the APIs. Tests use fresh users to keep assertions independent
+of previous runs. Failed decryptions are checked not to increase the
+successful-operation counts. Sharing the correct key, payload and AAD
+allows decryption by another authenticated user by design; operation
+records still belong to the authenticated caller. Test credentials are
+not real user credentials.
+
+The Playwright configuration runs Chromium with one worker and a separate
+Vite development server/proxy on port 5174, targeting the E2E backend on
+8081. The backend and database must already be running. The runner starts
+and stops its Vite server. A dedicated Compose project (`cryptoflow-e2e`)
+hosts the separate MariaDB database `cryptoflow_e2e` on port 3307 using
+its own named volume. No development database is used by the E2E stack.
+The normal development services use 5173, 8080 and 3306; the backend
+JUnit integration tests use separate Testcontainers databases.
+
+Final local verification reported the full 75-test Playwright suite,
+192 Vitest tests, 251 JUnit tests, locked dependency installation, benchmark
+data regeneration (36 configurations / 360 observations), production build,
+ESLint, and Git whitespace and artifact tracking checks passing. The V8
+coverage baseline remains 75.35% statements, 76.98% branches, 62.84% functions
+and 75.53% lines; utility coverage remains 100%. The E2E suite is separate
+from V8 coverage. The previously reported JaCoCo baseline is documented
+above; no new JaCoCo percentages or timing measurements are
+claimed in Step 5.4.
+
+Scope limits: Chromium desktop viewport emulation is not physical-device,
+touch or Firefox/WebKit validation. Two distinct generated keys or nonce
+samples do not establish cryptographic randomness. Browser logout clears
+the in-memory session, not a server-side JWT revocation mechanism. Actual
+token expiration is not a timed E2E test; related expiry and 401 behavior
+is covered separately by earlier backend/component tests. API response
+metadata checks are not a database or log audit. No comprehensive
+penetration, performance load, concurrency, or network-failure race-condition
+testing is claimed. CI and coverage quality gates remain planned.
+
+Generated reports, traces, screenshots, test results and `.env.e2e`
+are kept out of Git; failure artifacts may contain synthetic credentials
+and test data, so do not publish them indiscriminately. Synthetic accounts
+and operations accumulate in the dedicated E2E database across runs.
+Use only disposable test data.
+
+See [Run Playwright E2E Tests](#run-playwright-e2e-tests) for environment setup
+and execution commands.
 
 ### Frontend Verification
 
@@ -1245,8 +1340,9 @@ default 500 kB warning was absent.
 The 251 backend tests were unchanged during frontend-only development and
 were rerun successfully during Step 5.1 with JaCoCo enabled. Step 5.2
 added 85 frontend utility unit tests; Step 5.3 adds 107 component and
-integration tests. Browser end-to-end tests remain planned. Build and lint
-checks are not substitutes for automated tests.
+integration tests. Step 5.4 added 75 Playwright tests and reconfirmed the
+251 backend and 192 Vitest tests. Build and lint checks are not substitutes
+for automated tests.
 
 ## Performance Benchmarking
 
@@ -1373,6 +1469,7 @@ for reproduction commands.
 | Frontend Interaction / DOM Assertions | @testing-library/user-event 14.6.15, @testing-library/jest-dom 8.0.0 |
 | Frontend DOM Environment | jsdom 31.3.0 |
 | Frontend HTTP Mocking | MSW 3.0.11 |
+| Browser E2E Testing | @playwright/test 1.66.1, Chromium |
 | Frontend Routing | React Router 8.5.4 |
 | UI Styling | Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5 |
 | Icons | Lucide React 1.91.0 |
@@ -1401,8 +1498,6 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| Frontend Component Integration Testing | React Testing Library, MSW |
-| Browser End-to-End Testing | Playwright |
 | CI/CD | GitHub Actions |
 | Application Containerization | Docker |
 | Reverse Proxy | Nginx |
@@ -1417,6 +1512,18 @@ for reproduction commands.
 ```text
 cryptoflow/
 ├── frontend/
+│   ├── e2e/
+│   │   ├── helpers/
+│   │   │   ├── auth.ts
+│   │   │   ├── crypto.ts
+│   │   │   └── operations.ts
+│   │   ├── smoke.spec.ts
+│   │   ├── public-routes.spec.ts
+│   │   ├── authentication.spec.ts
+│   │   ├── crypto.spec.ts
+│   │   ├── dashboard-history.spec.ts
+│   │   ├── user-isolation.spec.ts
+│   │   └── responsive.spec.ts
 │   ├── scripts/
 │   │   └── generate-benchmark-data.mjs
 │   ├── src/
@@ -1501,13 +1608,17 @@ cryptoflow/
 │   ├── package.json
 │   ├── package-lock.json
 │   ├── vite.config.ts
+│   ├── vite.e2e.config.ts
 │   ├── vitest.config.ts
+│   ├── playwright.config.ts
 │   ├── eslint.config.js
 │   ├── tsconfig.json
 │   ├── tsconfig.app.json
 │   ├── tsconfig.node.json
 │   └── README.md
 ├── .mvn/
+├── e2e/
+│   └── application.properties
 ├── src/
 │   ├── main/
 │   │   ├── resources/
@@ -1643,6 +1754,7 @@ cryptoflow/
 │       └── aes-results.json
 ├── .env.example
 ├── compose.yaml
+├── compose.e2e.yaml
 ├── .gitattributes
 ├── .gitignore
 ├── mvnw
@@ -1776,8 +1888,16 @@ cryptoflow/
 - [x] Step 5.3 — 107 new integration tests; 192/192 total frontend tests passed
 - [x] Step 5.3 — Expanded V8 coverage baseline; utilities remain at 100%
 - [x] Step 5.3 — Production build, ESLint and artifact ignore checks reported passing
-- [ ] Step 5.3 — Pull request merge and post-merge verification
-- [ ] Step 5.4 — Playwright browser end-to-end testing
+- [x] Step 5.3 — Pull request merge and post-merge verification (#48, `1c79fca`)
+- [x] Step 5.4.1–5.4.2 — Isolated E2E environment and Chromium smoke tests (2/2)
+- [x] Step 5.4.3 — Public routes and backend connectivity (17/17)
+- [x] Step 5.4.4 — Registration, login and session lifecycle (14/14)
+- [x] Step 5.4.5 — AES-GCM encryption/decryption and failure handling (16/16)
+- [x] Step 5.4.6 — Dashboard and server-side operation history (12/12)
+- [x] Step 5.4.7 — User isolation and operation ownership (6/6)
+- [x] Step 5.4.8 — Responsive browser viewport tests (8/8)
+- [x] Step 5.4.9 — Final regression: 251 JUnit, 192 Vitest, 75 Playwright; build, lint and artifact checks
+- [ ] Step 5.4 — Pull request merge and post-merge verification
 - [ ] Dedicated error/recovery and cancellation race-condition regression coverage
 - [ ] Step 5.5 — GitHub Actions CI pipeline and automated build/test verification
 - [ ] Step 5.6 — Automated quality gates and targeted coverage improvements
@@ -2012,6 +2132,140 @@ to remove its container and network while retaining the named volume.
 **Do not use `docker compose down -v` unless you intend to delete all local
 database data.** Initial database passwords are set when the data directory
 is initialized; changing `.env` does not automatically rotate existing credentials.
+
+### Run Playwright E2E Tests
+
+This isolated local stack requires Docker Engine/Compose, JDK 21, Maven
+Wrapper, Node.js/npm and Chromium installed by Playwright. Do not use the
+normal development database or real credentials. Use separate terminals
+for the backend and Playwright runner.
+
+| Layer | E2E address or identity | Development default |
+|---|---|---|
+| Vite | `http://127.0.0.1:5174` | `127.0.0.1:5173` |
+| Spring Boot | `http://127.0.0.1:8081` | `127.0.0.1:8080` |
+| MariaDB host port | `127.0.0.1:3307` | `127.0.0.1:3306` |
+| Database and application DB user | `cryptoflow_e2e` | `cryptoflow` |
+| Compose project | `cryptoflow-e2e` | Normal development Compose project |
+
+#### 1. Create local E2E credentials and start MariaDB
+
+Run from the repository root (Windows PowerShell). The following example
+generates random, test-only values only if the ignored file does not exist.
+Keep the file when retaining the database volume; changing its database
+passwords does not automatically reset an existing MariaDB volume.
+
+```powershell
+function New-E2ERandomBase64 {
+    $bytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($bytes)
+        [Convert]::ToBase64String($bytes)
+    } finally {
+        $rng.Dispose()
+    }
+}
+
+if (-not (Test-Path .env.e2e)) {
+    @(
+        "E2E_MARIADB_PASSWORD=$(New-E2ERandomBase64)"
+        "E2E_MARIADB_ROOT_PASSWORD=$(New-E2ERandomBase64)"
+        "E2E_JWT_SECRET_BASE64=$(New-E2ERandomBase64)"
+    ) | Set-Content .env.e2e -Encoding ascii
+}
+
+$e2eEnv = @{}
+Get-Content .env.e2e | ForEach-Object {
+    if ($_ -match '^(E2E_[A-Z0-9_]+)=(.+)$') {
+        $e2eEnv[$Matches[1]] = $Matches[2]
+    }
+}
+$env:E2E_MARIADB_PASSWORD = $e2eEnv["E2E_MARIADB_PASSWORD"]
+$env:E2E_MARIADB_ROOT_PASSWORD = $e2eEnv["E2E_MARIADB_ROOT_PASSWORD"]
+$env:E2E_JWT_SECRET_BASE64 = $e2eEnv["E2E_JWT_SECRET_BASE64"]
+
+if (-not $env:E2E_MARIADB_PASSWORD -or
+    -not $env:E2E_MARIADB_ROOT_PASSWORD -or
+    -not $env:E2E_JWT_SECRET_BASE64) {
+    throw "Missing E2E credentials."
+}
+
+docker compose -p cryptoflow-e2e --env-file .env.e2e -f compose.e2e.yaml up -d --wait --wait-timeout 180
+docker compose -p cryptoflow-e2e --env-file .env.e2e -f compose.e2e.yaml ps
+```
+
+Do not print or commit `.env.e2e`. The credential variable names include
+digits, so the loading pattern deliberately allows digits and preserves
+the Base64 padding.
+
+#### 2. Build and start the E2E backend
+
+In the same root terminal, with the E2E environment variables loaded:
+
+```powershell
+.\mvnw.cmd "-DskipTests" package
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-app.jar "--spring.config.location=classpath:/application.properties,file:./e2e/application.properties" --server.address=127.0.0.1 --server.port=8081 --spring.datasource.url=jdbc:mariadb://127.0.0.1:3307/cryptoflow_e2e --spring.datasource.username=cryptoflow_e2e
+```
+
+The separate `e2e/application.properties` is intended to configure the E2E
+data source, Flyway, JWT secret and schema validation. Verify the startup
+log refers to the E2E database and the port is 8081. The E2E runner does
+not start or shut down this JVM. Keep this terminal running.
+
+#### 3. Install the browser and execute the suite
+
+In a separate terminal at the repository root:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8081/api/v1/status"
+cd frontend
+npm.cmd ci
+npx.cmd playwright install chromium
+npm.cmd run test:e2e
+```
+
+The expected complete result is 75 passing tests. Playwright starts
+`vite.e2e.config.ts` on port 5174 and proxies `/api` to port 8081.
+Ensure that port 5174 is available. Example focused and interactive runs:
+
+```powershell
+npm.cmd run test:e2e -- authentication.spec.ts
+npm.cmd run test:e2e:headed
+npm.cmd run test:e2e:ui
+npx.cmd playwright show-report
+```
+
+The HTML report is stored under `frontend/playwright-report/`;
+failure artifacts are stored under `frontend/test-results/`. Neither is
+committed. Trace data may include disposable test credentials and keys.
+
+#### 4. Final regression and safe shutdown
+
+With the E2E backend running, run `npm.cmd run test:coverage`,
+`node scripts/generate-benchmark-data.mjs`, `npm.cmd run build`,
+`npm.cmd run lint`, and the complete `npm.cmd run test:e2e` from
+`frontend/`. Then use Ctrl+C in the E2E JVM terminal before running
+`.\mvnw.cmd clean verify` from the repository root (Docker still running)
+to reconfirm the isolated JUnit/Testcontainers suite and regenerate the
+JaCoCo report. Do not clean a running JAR on Windows.
+
+When no longer needed, stop the isolated database using this repository-root
+command after stopping the JVM:
+
+```powershell
+docker compose -p cryptoflow-e2e --env-file .env.e2e -f compose.e2e.yaml down
+```
+
+This removes the E2E container/network but keeps its named volume.
+Do not add `-v` unless intentionally deleting the isolated E2E data.
+Synthetic test accounts/operations remain in the E2E volume between runs;
+do not delete or reset the normal development database.
+
+The commands above describe the verified Windows workflow. On other
+platforms, use equivalent environment-variable setup and `./mvnw`,
+`npm` and `npx` commands; those platform-specific runs have not been
+reported as verified.
 
 ### Build and Test
 
