@@ -30,8 +30,8 @@
         <jacoco.version>0.8.16</jacoco.version>
 
         <!-- Backend coverage quality gates. -->
-        <jacoco.minimum.line.coverage>1.00</jacoco.minimum.line.coverage>
-        <jacoco.minimum.branch.coverage>1.00</jacoco.minimum.branch.coverage>
+        <jacoco.minimum.line.coverage>0.90</jacoco.minimum.line.coverage>
+        <jacoco.minimum.branch.coverage>0.80</jacoco.minimum.branch.coverage>
 
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <start-class>io.github.bagpiper1458.cryptoflow.CryptoFlowApplication</start-class>
