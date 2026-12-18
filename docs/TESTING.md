@@ -1,0 +1,445 @@
+# CryptoFlow — Testing and Verification
+
+This guide describes the automated testing strategy, reproducible local
+verification, CI enforcement and final Phase 5 regression baseline. It
+complements the [project README](../README.md) and
+[frontend README](../frontend/README.md).
+
+## 1. Final regression summary
+
+Verification date: **2026-12-19 (UTC+08:00)**. The results below summarize
+developer-provided local output and reported acceptance checks, not an
+independent rerun of the repository by the documentation author.
+
+| Suite | Framework | Tests | Result |
+|---|---|---:|---|
+| Backend unit and integration | JUnit, Spring Boot, MockMvc, Mockito, Testcontainers | 251 | PASS (0 failures, 0 errors, 0 skipped) |
+| Frontend utility unit | Vitest | 85 | PASS |
+| Frontend component integration | React Testing Library, Vitest, jsdom, MSW | 107 | PASS |
+| Browser end-to-end | Playwright, Chromium, real backend and MariaDB | 75 | PASS (developer-reported) |
+| **Total** | Three independently executed suites | **518** | **PASS** |
+
+The backend Maven `clean verify` completed in 39.186 s; JaCoCo reported
+that all configured coverage checks were met. Vitest completed 192 tests
+in eight files in 4.17 s. TypeScript/Vite production build and ESLint
+completed successfully. The E2E completion was reported without a final
+console transcript or duration. These counts describe test cases, not
+unique requirements; lower-level and browser suites intentionally overlap.
+
+The documentation-stage verification baseline is PR #54 (`6a75919`),
+the merged quality-gate implementation. Final CI for the documentation
+PR and its post-merge verification remain release-stage checks.
+
+## 2. Test architecture
+
+| Level | Scope | Dependencies |
+|---|---|---|
+| Backend unit | Arithmetic, matrix implementation, AES, input validation, error handling | Java/JUnit, test doubles where appropriate |
+| Backend integration | REST contracts, JWT, persistence, ownership, security and migration | Spring Boot, MockMvc, MariaDB Testcontainers, Flyway |
+| Frontend utility | Encoding, input validation, formatting | Vitest, Node environment and controlled browser API doubles |
+| Frontend component integration | Forms, auth state, API interactions, dashboard, history | React Testing Library, jsdom, MSW HTTP mocks |
+| Browser E2E | Actual UI, client navigation, authenticated HTTP, persisted metadata and isolation | Chromium, Vite E2E proxy, Spring Boot, isolated MariaDB |
+
+The experimental Dynamic Multiplication and AES implementations are tested
+for correctness and benchmark compatibility. The web application's
+authenticated encryption uses JCA AES-128-GCM; experimental benchmark
+results do not establish improvements in application-level latency.
+
+### Backend verification
+
+The 251 JUnit tests include:
+
+- GF(2^8) arithmetic, including 65,536 exhaustive multiplication comparisons.
+- Naive and dynamic matrix multiplication, Toeplitz/circulant contracts and
+  960 randomized differential comparisons with fixed seeds.
+- AES state, key schedule, MixColumns, known-answer vectors and 512
+  encryption/decryption comparisons against JCA.
+- AES-GCM round trips, wrong key/AAD, nonce/ciphertext/tag tampering,
+  binary data, boundary sizes and invalid input rejection.
+- Status and crypto API contracts, OpenAPI metadata, controller/service
+  interactions and error mapping.
+- Flyway schema validation, repository constraints, rollback, operation
+  persistence, registration/login, BCrypt and JWT authentication.
+- Protected endpoints, operation ownership, per-user statistics, pagination
+  and cross-user data isolation.
+
+The exhaustive and differential comparisons are assertions within the
+JUnit suite; they are not added to the 251-test total.
+
+### Frontend utility and integration verification
+
+| Test scope | Tests |
+|---|---:|
+| `encoding.test.ts` | 31 |
+| `cryptoValidation.test.ts` | 34 |
+| `formatters.test.ts` | 20 |
+| `BackendStatus.test.tsx` | 8 |
+| `AuthIntegration.test.tsx` | 27 |
+| `CryptoForm.test.tsx` | 30 |
+| `DashboardPage.test.tsx` | 16 |
+| `HistoryPage.test.tsx` | 26 |
+| **Total** | **192** |
+
+Utilities cover strict Base64 and UTF-8 conversion, Unicode rejection,
+AES key and payload validation, AAD/size boundaries and formatting.
+Component suites exercise loading, success, errors, retry, form
+validation, authenticated requests, session lifecycle, statistics,
+pagination, refresh and cancellation-related behavior. MSW isolates
+HTTP responses; these tests do not require a live application database.
+
+### Browser end-to-end verification
+
+| Spec | Tests | Main coverage |
+|---|---:|---|
+| `smoke.spec.ts` | 2 | Real backend status, homepage connectivity |
+| `public-routes.spec.ts` | 17 | Navigation, static benchmark dashboard, not-found and protected routes |
+| `authentication.spec.ts` | 14 | Registration, login, profile, duplicate/invalid credentials, SPA redirects, logout, reload and storage |
+| `crypto.spec.ts` | 16 | Key generation, Unicode round trips, distinct nonce samples, validation, authentication failures, cleanup |
+| `dashboard-history.spec.ts` | 12 | Empty/populated views, distribution, latest operations, pagination, refresh |
+| `user-isolation.spec.ts` | 6 | Separate users/contexts, operation ownership and metadata isolation |
+| `responsive.spec.ts` | 8 | 390/768/1440 CSS pixel viewports, navigation, cards/table and overflow |
+| **Total** | **75** | |
+
+These tests use the real API and database rather than MSW. Authentication
+credentials are intentionally held in memory and the suite verifies that
+reloading clears the session and browser storage does not persist them.
+Synthetic accounts and operations are used only in the dedicated E2E stack.
+
+## 3. Coverage and quality gates
+
+### Backend (JaCoCo 0.8.16)
+
+| Metric | Covered | Total | Coverage | Minimum |
+|---|---:|---:|---:|---:|
+| Instructions | 2,978 | 3,106 | 95.88% | — |
+| Branches | 167 | 200 | 83.50% | 80% |
+| Lines | 769 | 809 | 95.06% | 90% |
+| Complexity | 242 | 285 | 84.91% | — |
+| Methods | 173 | 185 | 93.51% | — |
+| Classes | 56 | 56 | 100.00% | — |
+
+The bundle-level line and branch gates pass during Maven's `verify`
+phase. AES, matrix, GCM and core crypto packages show 100% instruction
+and branch coverage in the report. This does not imply formal
+cryptographic verification.
+
+### Frontend (Vitest 5.1.2 / V8)
+
+| Metric | Covered | Total | Coverage | Minimum |
+|---|---:|---:|---:|---:|
+| Statements | 428 | 568 | 75.35% | 70% |
+| Branches | 291 | 378 | 76.98% | 70% |
+| Functions | 115 | 183 | 62.84% | 60% |
+| Lines | 420 | 556 | 75.53% | 70% |
+
+All four global thresholds pass. Tests, test support, generated benchmark
+data and type-only source directories are excluded according to
+`frontend/vitest.config.ts`. Thresholds are not automatically updated or
+applied per file. Utility modules and dashboard components each report
+100% for all four metrics. API statements reach 96.42%, crypto component
+statements 96.66%, history component statements 96.29%, auth context
+statements 97.36%, and hook statements 96.66%.
+
+Some entry points, layouts, route wrappers, benchmark components and
+public pages have little or no measured Vitest coverage. Browser tests
+exercise public navigation and benchmark rendering, but their coverage
+is not collected into the V8 report. JaCoCo and V8 percentages must not
+be combined into one application coverage number.
+
+## 4. Local reproduction (Windows PowerShell)
+
+Prerequisites: JDK 21, Docker Engine and Compose, Node.js 26.15.0
+(the CI version), npm and the included Maven Wrapper. Execute each
+block from the indicated working directory; stop on any nonzero exit
+code and resolve the failure before proceeding.
+
+### Backend
+
+From the repository root, with Docker running and no JVM using files
+under `target/`:
+
+```powershell
+docker version
+.\mvnw.cmd clean verify
+```
+
+Expected: 251 passing tests, JaCoCo coverage report, all coverage checks
+met, `BUILD SUCCESS`. A plain `.\mvnw.cmd test` runs tests but is not
+the complete verification gate.
+
+```powershell
+Invoke-Item target/site/jacoco/index.html
+```
+
+### Frontend
+
+From the repository root:
+
+```powershell
+cd frontend
+npm.cmd ci
+node scripts/generate-benchmark-data.mjs
+git diff --exit-code -- src/data/benchmarkResults.ts
+npm.cmd run test:coverage
+npm.cmd run build
+npm.cmd run lint
+Invoke-Item coverage/index.html
+cd ..
+```
+
+Expected: 36 benchmark configurations derived from 360 archived
+measurement observations; generated data unchanged; 192 passing Vitest
+tests; all global V8 thresholds met; successful production build and
+lint. The final recorded build transformed 2,992 modules in 485 ms with
+no large-chunk warning. Initial entry JS: 341.08 kB (110.77 kB gzip);
+largest emitted JS chunk: 357.95 kB. These are observed build outputs,
+not runtime latency measurements.
+
+### Isolated browser E2E
+
+
+This isolated local stack requires Docker Engine/Compose, JDK 21, Maven
+Wrapper, Node.js/npm and Chromium installed by Playwright. Do not use the
+normal development database or real credentials. Use separate terminals
+for the backend and Playwright runner.
+
+| Layer | E2E address or identity | Development default |
+|---|---|---|
+| Vite | `http://127.0.0.1:5174` | `127.0.0.1:5173` |
+| Spring Boot | `http://127.0.0.1:8081` | `127.0.0.1:8080` |
+| MariaDB host port | `127.0.0.1:3307` | `127.0.0.1:3306` |
+| Database and application DB user | `cryptoflow_e2e` | `cryptoflow` |
+| Compose project | `cryptoflow-e2e` | Normal development Compose project |
+
+#### Start the isolated database
+
+Run from the repository root (Windows PowerShell). The following example
+generates random, test-only values only if the ignored file does not exist.
+Keep the file when retaining the database volume; changing its database
+passwords does not automatically reset an existing MariaDB volume. If the
+credential file is missing while the E2E volume already exists, recover
+the original credentials instead of generating replacements for that volume.
+
+```powershell
+function New-E2ERandomBase64 {
+    $bytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($bytes)
+        [Convert]::ToBase64String($bytes)
+    } finally {
+        $rng.Dispose()
+    }
+}
+
+if (-not (Test-Path .env.e2e)) {
+    @(
+        "E2E_MARIADB_PASSWORD=$(New-E2ERandomBase64)"
+        "E2E_MARIADB_ROOT_PASSWORD=$(New-E2ERandomBase64)"
+        "E2E_JWT_SECRET_BASE64=$(New-E2ERandomBase64)"
+    ) | Set-Content .env.e2e -Encoding ascii
+}
+
+$e2eEnv = @{}
+Get-Content .env.e2e | ForEach-Object {
+    if ($_ -match '^(E2E_[A-Z0-9_]+)=(.+)$') {
+        $e2eEnv[$Matches[1]] = $Matches[2]
+    }
+}
+$env:E2E_MARIADB_PASSWORD = $e2eEnv["E2E_MARIADB_PASSWORD"]
+$env:E2E_MARIADB_ROOT_PASSWORD = $e2eEnv["E2E_MARIADB_ROOT_PASSWORD"]
+$env:E2E_JWT_SECRET_BASE64 = $e2eEnv["E2E_JWT_SECRET_BASE64"]
+
+if (-not $env:E2E_MARIADB_PASSWORD -or
+    -not $env:E2E_MARIADB_ROOT_PASSWORD -or
+    -not $env:E2E_JWT_SECRET_BASE64) {
+    throw "Missing E2E credentials."
+}
+
+docker compose -p cryptoflow-e2e --env-file .env.e2e -f compose.e2e.yaml up -d --wait --wait-timeout 180
+docker compose -p cryptoflow-e2e --env-file .env.e2e -f compose.e2e.yaml ps
+```
+
+Do not print or commit `.env.e2e`. The credential variable names include
+digits, so the loading pattern deliberately allows digits and preserves
+the Base64 padding.
+
+#### Start the isolated backend
+
+In the same root terminal, with the E2E environment variables loaded:
+
+```powershell
+.\mvnw.cmd "-DskipTests" package
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-app.jar "--spring.config.location=classpath:/application.properties,file:./e2e/application.properties" --server.address=127.0.0.1 --server.port=8081 --spring.datasource.url=jdbc:mariadb://127.0.0.1:3307/cryptoflow_e2e --spring.datasource.username=cryptoflow_e2e
+```
+
+The separate `e2e/application.properties` is intended to configure the E2E
+data source, Flyway, JWT secret and schema validation. Verify the startup
+log refers to the E2E database and the port is 8081. The E2E runner does
+not start or shut down this JVM. Keep this terminal running.
+
+#### Run the browser tests
+
+In a separate terminal at the repository root:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8081/api/v1/status"
+cd frontend
+npm.cmd ci
+npx.cmd playwright install chromium
+npm.cmd run test:e2e
+```
+
+The expected complete result is 75 passing tests. Playwright starts
+`vite.e2e.config.ts` on port 5174 and proxies `/api` to port 8081.
+Ensure that port 5174 is available. Example focused and interactive runs:
+
+```powershell
+npm.cmd run test:e2e -- authentication.spec.ts
+npm.cmd run test:e2e:headed
+npm.cmd run test:e2e:ui
+npx.cmd playwright show-report
+```
+
+The HTML report is stored under `frontend/playwright-report/`;
+failure artifacts are stored under `frontend/test-results/`. Neither is
+committed. Trace data may include disposable test credentials and keys.
+
+#### Stop the local E2E stack
+
+Use Ctrl+C to stop Spring Boot (and any interactive Playwright report or
+UI process). From the repository root:
+
+```powershell
+docker compose -p cryptoflow-e2e --env-file .env.e2e -f compose.e2e.yaml down
+```
+
+This preserves the named volume. Do not add `--volumes` for ordinary
+local shutdown. Never delete the normal development database. CI uses
+disposable credentials and removes its isolated volume at job cleanup.
+
+### JMH compatibility
+
+The `benchmark` Maven profile packages the JMH runner separately from
+the Spring Boot application. It explicitly skips JaCoCo; it is not a
+substitute for regular `clean verify`. Before building, stop the running
+backend. From the repository root:
+
+```powershell
+.\mvnw.cmd -Pbenchmark "-DskipTests" clean verify
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar -l
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*MatrixMultiplicationBenchmark.*" -p size=4 -wi 1 -i 1 -w 1s -r 1s -f 1 -t 1 -prof gc -foe true
+java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*Aes128Benchmark.*" -wi 1 -i 1 -w 1s -r 1s -f 1 -t 1 -prof gc -foe true
+git diff --exit-code -- benchmarks/
+```
+
+Expected: executable benchmark JAR, discoverable matrix and AES
+benchmarks, successful short executions, and no change to archived
+benchmark data. These smoke runs check compatibility only, not
+performance claims. The published 36 configurations and 360 observations
+remain the archived baseline.
+
+JMH compatibility was reported as verified during the earlier
+quality-gate checks. The final regression proceeded to documentation
+after Step 5.7.5; the final JMH console output and smoke results were not
+provided in the verification record here. Confirm this final execution
+before sign-off. Do not substitute invented benchmark scores or timings.
+
+A clean benchmark build can remove the normal app JAR and JaCoCo
+reports. To restore both, with Docker running and all Java processes
+using the artifacts stopped, run `.\mvnw.cmd clean verify` again.
+
+## 5. Automated CI and merge protection
+
+`.github/workflows/ci.yml` runs on pull requests targeting `main`, pushes
+to `main` and manual workflow dispatch. Jobs use Ubuntu 24.04.
+
+| Job | Verification |
+|---|---|
+| Backend Tests | Java 21, Docker, Maven Wrapper, `clean verify`, JaCoCo gates and nonempty coverage files |
+| Frontend Checks | Node 26.15.0, `npm ci`, benchmark regeneration/diff, Vitest/V8 gates, production build, ESLint |
+| Playwright E2E Tests | Java and Node, Chromium/system dependencies, normal app packaging, temporary credentials, isolated Compose DB, readiness, real-browser tests, cleanup |
+
+The E2E job packages with tests skipped because the backend test job
+runs them independently. Required report-file checks fail when an
+expected file is missing or empty; coverage thresholds are enforced by
+JaCoCo and Vitest themselves rather than duplicated in YAML.
+
+### Reports and diagnostic artifacts
+
+| Artifact | Generated location |
+|---|---|
+| Backend test reports | `target/surefire-reports/` |
+| JaCoCo execution data | `target/jacoco.exec` |
+| Backend HTML/XML coverage | `target/site/jacoco/index.html`, `target/site/jacoco/jacoco.xml` |
+| Frontend HTML/JSON/LCOV coverage | `frontend/coverage/index.html`, `frontend/coverage/coverage-final.json`, `frontend/coverage/lcov.info` |
+| Playwright HTML report | `frontend/playwright-report/` |
+| Playwright failure artifacts | `frontend/test-results/` |
+| CI E2E backend log (on failure) | Runner temporary directory |
+
+CI uploads backend and frontend coverage and test diagnostics, the
+Playwright report, and failure-specific Playwright artifacts/backend
+logs. The configured retention is 14 days. Reports, generated build
+output, dependency directories and local credentials are not committed.
+Inspect traces locally where appropriate; they may contain disposable
+test credentials and payloads.
+
+### Branch protection and negative verification
+
+The classic rule targets exactly `main` and requires pull requests, the
+three successful job checks, an up-to-date branch, conversation resolution
+and linear history. Force pushes and deletion are disallowed; bypass
+is disabled in the configured policy. Human review approvals are not
+mandatory for the single-maintainer workflow. Configure these settings
+separately in new repositories/forks.
+
+The earlier deliberate CI failure probe demonstrated failure detection,
+diagnostic upload and recovery. Independent backend and frontend
+temporary 100% threshold probes later caused their respective jobs to
+fail and the PR to show **Merging is blocked**. The official thresholds
+were restored for the accepted quality-gates change; PR #54 was
+squash-merged as `6a75919`. Final successful local runs of both official
+gates are recorded above. This demonstrates coverage enforcement, not
+a separate test of direct-push/force-push rejection or every possible
+branch-protection setting.
+
+## 6. Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Maven fails before integration tests | Verify JDK 21, Docker Engine and Maven Wrapper; inspect Surefire output |
+| JaCoCo report missing after benchmark build | Stop running JARs; run regular `clean verify` with Docker available |
+| A coverage gate fails | Inspect uncovered code, add meaningful tests and rerun; do not lower the gate to conceal a regression |
+| Benchmark generator produces a diff | Inspect the archived inputs and generated data; do not replace archived results with smoke data |
+| PowerShell cannot execute npm scripts | Use `npm.cmd` and `npx.cmd` |
+| E2E API is unreachable | Check DB health, backend readiness at 8081, Vite E2E port 5174 and proxy configuration |
+| Missing E2E credentials | Check variable names include the digit in E2E, load the ignored file without printing values and preserve the existing DB password |
+| Playwright browser missing | Run `npx.cmd playwright install chromium` in `frontend/` |
+| E2E mismatch or timeout | Inspect HTML report/trace and API responses; fix the actual cause instead of simply increasing timeouts |
+| Unexpected tracked files | Check `git status --short` and `git diff --check`; ensure build outputs, traces and credentials remain untracked |
+
+## 7. Verification limits and future work
+
+- The automated suites do not prove absence of defects or vulnerabilities.
+- Coverage is execution coverage, not proof of assertion quality.
+- Browser E2E is Chromium-only; broader browser/device coverage remains
+  future work. Viewport emulation does not represent every physical device.
+- More targeted error, timeout, recovery, cancellation-race and low-coverage
+  public/layout/benchmark component tests remain desirable.
+- Concurrency, sustained load, security auditing, deployment and operational
+  observability require separate verification.
+- JMH smoke runs are not statistically robust performance measurements,
+  and archived measurements should not be presented as new full-stack data.
+- Phase 5.7 documentation is complete when these files are reviewed;
+  the final PR CI, squash merge, synchronized main and branch cleanup
+  still need confirmation.
+
+## 8. Final sign-off
+
+- [x] Backend regression: 251/251; JaCoCo gates passed.
+- [x] Frontend regression: 192/192; V8 gates, build and lint passed.
+- [x] Isolated browser regression: 75/75 (developer-reported).
+- [ ] Confirm final JMH compatibility smoke output (earlier compatibility passed).
+- [ ] Review documentation changes and confirm only documentation is staged.
+- [ ] Confirm all three CI jobs on the final documentation PR commit.
+- [ ] Squash merge, verify main CI, and confirm a clean synchronized branch.
