@@ -161,9 +161,19 @@ Tests, 30 seconds for Frontend Checks, and three minutes for Playwright
 E2E Tests; these are observed workflow durations, not performance benchmarks.
 The intentional E2E failure, diagnostic artifacts, cleanup, removal of the
 temporary probe and successful recovery were reported verified. PR #52
-and post-merge verification remain pending. Required status checks,
-minimum-coverage quality gates, deployment/CD and broader security,
-concurrency and cross-browser testing remain planned.
+was squash-merged as `f83740c`; main CI, manual workflow dispatch and
+feature-branch cleanup were reported successful.
+
+Step 5.6 enforces backend line (90%) and branch (80%) coverage and
+frontend statement (70%), branch (70%), function (60%) and line (70%)
+coverage. CI verifies the required coverage files are nonempty.
+Backend gate, frontend gate and CI integration each passed six reported
+checks. A classic branch protection rule targeting main was created;
+separate deliberate backend and frontend threshold failures each
+blocked PR merging. Final restored-threshold CI, documentation,
+squash merge and post-merge verification remain completion checks.
+Deployment/CD and broader security, concurrency and cross-browser
+testing remain planned.
 
 The application is intended for local development and testing only.
 
@@ -952,9 +962,9 @@ the experimental performance of the application.
 The short benchmark smoke run validates execution only; it is not a new
 formal performance experiment. Archived benchmark results remain the
 reference dataset. Generated reports and execution data are build artifacts
-under `target/`, not source files. Coverage reporting does not yet enforce
-a minimum threshold or fail builds on coverage changes. Automated quality
-gates are planned for Step 5.6.
+under `target/`, not source files. Step 5.6 enforces 90% line and 80%
+branch coverage through the JaCoCo check goal at verify. See
+[Automated Quality Gates and Branch Protection](#automated-quality-gates-and-branch-protection).
 
 See [Generate Backend Coverage Reports](#generate-backend-coverage-reports)
 for commands.
@@ -1107,7 +1117,7 @@ and test files; no backend, Maven or archived benchmark changes were
 reported. Step 5.3 PR #48 was squash-merged as `1c79fca`; post-merge
 regression and branch cleanup were reported successful. Step 5.4 final
 verification reconfirmed the 192 tests and the same V8 coverage values.
-Coverage remains informational; CI now uploads reports, while enforced thresholds remain planned.
+Step 5.6 enforces global coverage thresholds in the existing coverage command; CI also verifies nonempty report files.
 
 See [Run Frontend Automated Tests](#run-frontend-automated-tests) for
 reproduction commands and [frontend README](frontend/README.md) for
@@ -1177,7 +1187,7 @@ token expiration is not a timed E2E test; related expiry and 401 behavior
 is covered separately by earlier backend/component tests. API response
 metadata checks are not a database or log audit. No comprehensive
 penetration, performance load, concurrency, or network-failure race-condition
-testing is claimed. The suite now runs in CI; coverage quality gates remain planned.
+testing is claimed. The suite runs in CI as a required check independent of JaCoCo and Vitest coverage.
 
 Generated reports, traces, screenshots, test results and `.env.e2e`
 are kept out of Git; failure artifacts may contain synthetic credentials
@@ -1211,14 +1221,16 @@ Step 5.5 defines the `CryptoFlow CI` workflow in
   with older in-progress runs cancelled when superseded.
 
 ```text
-Push to main / Pull request to main
+Push to main / Pull request to main / Manual dispatch
     |
     +-- Backend Tests (251)
-    |     Maven clean verify -> JUnit / Testcontainers -> JaCoCo
+    |     Maven clean verify -> JUnit / Testcontainers -> JaCoCo report/check
+    |     -> verify nonempty coverage files
     |
     +-- Frontend Checks (192)
     |     npm ci -> generate benchmark dataset -> compare tracked dataset
-    |     -> Vitest/V8 -> TypeScript/Vite production build -> ESLint
+    |     -> Vitest/V8 coverage thresholds -> verify nonempty coverage files
+    |     -> TypeScript/Vite production build -> ESLint
     |
     +-- Playwright E2E Tests (75)
           npm ci -> install Chromium and Linux dependencies
@@ -1229,8 +1241,8 @@ Push to main / Pull request to main
 
 | Job | Commands / verification | Timeout |
 |---|---|---:|
-| Backend Tests | `bash ./mvnw --batch-mode --no-transfer-progress clean verify`; no development database required | 20 min |
-| Frontend Checks | `npm ci`, regenerate benchmark data and check `git diff --exit-code -- src/data/benchmarkResults.ts`, `npm run test:coverage`, `npm run build`, `npm run lint` from `frontend/` | 15 min |
+| Backend Tests | `bash ./mvnw --batch-mode --no-transfer-progress clean verify`; JaCoCo report/check and coverage-file verification; no development database required | 20 min |
+| Frontend Checks | `npm ci`, regenerate benchmark data and check `git diff --exit-code -- src/data/benchmarkResults.ts`, `npm run test:coverage` with thresholds, coverage-file verification, `npm run build`, `npm run lint` from `frontend/` | 15 min |
 | Playwright E2E Tests | Install Chromium with `npx playwright install --with-deps chromium`; build application using Maven `-DskipTests clean package`; run `npm run test:e2e` against dedicated services | 25 min |
 
 #### Isolated E2E job lifecycle
@@ -1313,13 +1325,177 @@ not add those counts again to the local test totals. JaCoCo and V8
 reports are generated independently; the previously documented
 local coverage baselines are not claimed as new Linux CI coverage
 measurements. E2E tests do not contribute to Vitest coverage.
-The PR-triggered runs and failure/recovery behavior have been verified
-as reported. Before Step 5.6, green CI is an informational PR check,
-not an enforced minimum-coverage or merge-protection policy.
-The push-to-main and manual triggers are configured; post-merge
-execution has not yet been verified. No deployment/CD, comprehensive
+Step 5.5 PR #52 was squash-merged as `f83740c`. Main-branch CI and
+manual workflow dispatch were both reported successful; feature branches
+were removed, and `main` was clean and synchronized with `origin/main`.
+Step 5.6 adds enforced coverage thresholds, nonempty coverage-file
+checks, and required PR status checks. No deployment/CD, comprehensive
 security audit, or cross-browser/device certification is implemented
-by this workflow alone. PR #52 is pending merge at this milestone.
+by this workflow alone.
+
+### Automated Quality Gates and Branch Protection
+
+Step 5.6 turns coverage reporting into build-time enforcement and makes
+successful CI a condition of merging a pull request targeting `main`.
+The existing test suites remain unchanged. The positive integration run
+was reported passing the 251 backend, 192 frontend and 75 Playwright
+tests (518 automated tests across three suites).
+
+#### Coverage thresholds
+
+| Scope | Metric | Prior measured baseline | Minimum |
+|---|---|---:|---:|
+| Backend (JaCoCo) | Line coverage | 95.06% | 90% |
+| Backend (JaCoCo) | Branch coverage | 83.50% | 80% |
+| Frontend (Vitest/V8) | Statements | 75.35% | 70% |
+| Frontend (Vitest/V8) | Branches | 76.98% | 70% |
+| Frontend (Vitest/V8) | Functions | 62.84% | 60% |
+| Frontend (Vitest/V8) | Lines | 75.53% | 70% |
+
+These are the previously documented local baselines, not newly measured
+CI percentages. JaCoCo checks the entire Maven module (`BUNDLE`);
+Vitest checks the existing frontend coverage scope globally
+(`perFile: false`, `autoUpdate: false`). The thresholds are initial
+quality standards, not security guarantees or complete test coverage.
+
+#### Backend lifecycle and enforcement
+
+The root `pom.xml` retains the existing JaCoCo agent and report executions.
+The new `enforce-coverage-thresholds` execution invokes the `check` goal
+at `verify` after report generation. It uses `haltOnFailure=true` and
+`COVEREDRATIO` limits for `LINE` and `BRANCH`:
+
+```xml
+<jacoco.minimum.line.coverage>0.90</jacoco.minimum.line.coverage>
+<jacoco.minimum.branch.coverage>0.80</jacoco.minimum.branch.coverage>
+```
+
+Run full verification from the repository root:
+
+```powershell
+.\mvnw.cmd clean verify
+```
+
+Even if all tests pass, Maven fails at the coverage check if a limit is
+not met. The existing `benchmark` profile sets `jacoco.skip=true`, keeping
+the agent, report and check separate from JMH. E2E packaging uses
+`-DskipTests clean package`, which intentionally does not reach `verify`;
+the independent Backend Tests job must still pass.
+`mvnw test` alone does not run the full quality gate. Missing execution
+data can cause JaCoCo to skip the check; CI therefore verifies nonempty
+coverage files as well.
+
+For local negative verification only, after a successful regular
+`clean verify` and before any clean benchmark/package build removes the
+execution data, temporarily increase the limits on the command line:
+
+```powershell
+.\mvnw.cmd "-Djacoco.minimum.line.coverage=1.00" "-Djacoco.minimum.branch.coverage=1.00" "jacoco:check@enforce-coverage-thresholds"
+$LASTEXITCODE
+.\mvnw.cmd "jacoco:check@enforce-coverage-thresholds"
+```
+
+The first check should fail, and the second should pass using the
+configured defaults. This local technique does not edit tracked
+thresholds or replace full CI. Do not reduce thresholds or use skip
+flags to circumvent required verification.
+
+#### Frontend lifecycle and enforcement
+
+The new configuration in `frontend/vitest.config.ts` is:
+
+```typescript
+thresholds: {
+  statements: 70,
+  branches: 70,
+  functions: 60,
+  lines: 70,
+  perFile: false,
+  autoUpdate: false,
+},
+```
+
+`npm run test:coverage` runs Vitest with V8 coverage and fails if any
+global coverage minimum is not satisfied. Ordinary `npm test` remains
+a test-only command, and browser E2E execution is a separate suite.
+Test discovery, coverage includes/excludes, and report formats are retained.
+See [frontend quality-gate instructions](frontend/README.md#frontend-coverage-quality-gates)
+for reproduction commands.
+
+#### CI coverage-file verification
+
+The existing job names, triggers, and test commands remain unchanged.
+Backend Tests adds `Verify backend coverage files` immediately after
+Maven verification and requires nonempty:
+
+- `target/jacoco.exec`
+- `target/site/jacoco/index.html`
+- `target/site/jacoco/jacoco.xml`
+
+Frontend Checks adds `Verify frontend coverage files` immediately
+after Vitest coverage execution and requires nonempty (relative to
+`frontend/`):
+
+- `coverage/index.html`
+- `coverage/coverage-final.json`
+- `coverage/lcov.info`
+
+Both Bash checks test each path with `-s`, produce an error annotation
+and exit 1 on a missing or empty file. They guard against absent report
+output, rather than recalculating or duplicating thresholds in YAML.
+The clean Maven build and fresh hosted runner limit stale-report reuse.
+The existing diagnostic uploads and 14-day retention remain unchanged.
+No E2E job change is needed for the coverage gates.
+
+#### Main branch protection
+
+A classic rule targeting exactly `main` was created in the repository's
+Branches settings. The intended single-maintainer policy is:
+
+| Setting | Value |
+|---|---|
+| Branch name pattern | `main` |
+| Require pull request before merging | Enabled |
+| Required human review approvals | Disabled / 0 |
+| Require passing status checks | Enabled |
+| Require branches up to date before merging | Enabled |
+| Required GitHub Actions checks | Backend Tests; Frontend Checks; Playwright E2E Tests |
+| Require conversation resolution | Enabled |
+| Require linear history | Enabled (compatible with squash merge) |
+| Do not allow bypassing above settings | Enabled |
+| Allow force pushes / deletions | Disabled |
+| Lock branch | Disabled |
+
+Repository-side protection is not installed by cloning this repository
+or merging `ci.yml`. New repositories and forks must configure it
+independently. Human approvals are deliberately not mandatory for
+the single maintainer. The rule does not protect disposable feature
+branches from ordinary cleanup. Both failed coverage gates independently
+blocked PR merging as reported. Direct-push, force-push and deletion
+rejection are intended policy behaviors, not separately exercised
+against main in this verification. Administrators with permission
+to edit repository rules can still change the policy.
+
+#### Verification record
+
+| Stage | Reported result |
+|---|---|
+| Step 5.6.2 Backend gate | 6/6: normal check, reports, expected failure, recovery, JMH compatibility, E2E packaging |
+| Step 5.6.3 Frontend gate | 6/6: normal check, reports, expected failure, recovery, ordinary tests, build/lint |
+| Step 5.6.4 CI integration | 6/6: both gates, both report checks, E2E, artifacts |
+| Step 5.6.5 Branch protection | Rule targeting main created |
+| Step 5.6.6 Backend-only negative probe | Temporary 100% backend thresholds caused Backend CI failure; PR showed Merging is blocked |
+| Step 5.6.6 Frontend-only negative probe | Backend thresholds restored; temporary 100% frontend thresholds caused Frontend CI failure; PR showed Merging is blocked |
+| Final recovery and merge | Restore official thresholds; confirm all three checks pass on final PR commit before squash merge and verify main CI |
+
+The deliberate failure probes must not be merged with elevated
+thresholds still present. These acceptance checks verify enforcement
+infrastructure and are not new functional test cases. Application
+source, test suites and archived JMH results are outside the change
+scope. Keep required job contexts stable or update the repository
+rule if job names change. Quality gates do not replace further
+error-path tests, code review, security verification, benchmarking
+or deployment controls.
 
 ### Frontend Verification
 
@@ -1618,6 +1794,7 @@ for reproduction commands.
 | Frontend HTTP Mocking | MSW 3.0.11 |
 | Browser E2E Testing | @playwright/test 1.66.1, Chromium |
 | Continuous Integration | GitHub Actions, Ubuntu 24.04 |
+| Quality Gates | JaCoCo and Vitest thresholds; required status checks and GitHub branch protection |
 | Frontend Routing | React Router 8.5.4 |
 | UI Styling | Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5 |
 | Icons | Lucide React 1.91.0 |
@@ -2054,9 +2231,16 @@ cryptoflow/
 - [x] Step 5.5.3 — Frontend CI: Vitest/V8, benchmark data verification, build and ESLint
 - [x] Step 5.5.4 — Isolated Playwright E2E CI: 75 passing tests
 - [x] Step 5.5.5 — Failure detection, artifact retrieval, cleanup and recovery
-- [ ] Step 5.5.6 — PR #52 merge and post-merge verification
+- [x] Step 5.5.6 — PR #52 merge (`f83740c`), main CI, manual dispatch and branch cleanup
 - [ ] Dedicated error/recovery and cancellation race-condition regression coverage
-- [ ] Step 5.6 — Automated quality gates and targeted coverage improvements
+- [x] Step 5.6.1 — Quality-gate planning and coverage baseline verification
+- [x] Step 5.6.2 — Backend JaCoCo coverage enforcement and compatibility (6/6)
+- [x] Step 5.6.3 — Frontend Vitest coverage enforcement and compatibility (6/6)
+- [x] Step 5.6.4 — CI quality-gate integration and coverage-file verification (6/6)
+- [x] Step 5.6.5 — Classic branch protection for main and required CI checks
+- [x] Step 5.6.6 — Independent backend and frontend failure probes block PR merging
+- [ ] Step 5.6.6–5.6.7 — Confirm restored thresholds and final green CI; documentation, squash merge and post-merge verification
+- [ ] Targeted additional coverage improvements and error-path regression tests
 - [ ] Step 5.7 — Testing documentation and final verification
 - [ ] Continuous delivery pipeline
 
@@ -2482,10 +2666,10 @@ package, class, method, and source line.
 |---|---|
 | `target/jacoco.exec` | Binary coverage execution data |
 | `target/site/jacoco/index.html` | Human-readable HTML report |
-| `target/site/jacoco/jacoco.xml` | Machine-readable XML report for future CI integration |
+| `target/site/jacoco/jacoco.xml` | Machine-readable XML report; uploaded by CI |
 
-The HTML/XML report is generated at `verify`, so `mvnw test` alone is not
-a complete report-generation command. A clean benchmark-profile build
+The HTML/XML report and coverage quality gate execute at `verify`, so
+`mvnw test` alone is not a complete report-generation or gate command. A clean benchmark-profile build
 intentionally skips JaCoCo and removes the existing reports under
 `target/`. Back up reports outside the repository before running it if
 needed, or rerun a regular clean verify to regenerate them afterward.

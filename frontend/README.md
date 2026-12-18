@@ -25,6 +25,7 @@ The web interface for the CryptoFlow cryptographic processing and benchmarking p
 | MSW | 3.0.11 |
 | @playwright/test | 1.66.1 |
 | CI | GitHub Actions on Ubuntu 24.04 |
+| Quality Gates | Vitest global thresholds; required status checks and GitHub branch protection |
 | Axios | Locked in `package-lock.json` |
 | Recharts | 3.11.3 |
 | Web Crypto, TextEncoder/TextDecoder, Base64 | Browser APIs |
@@ -487,12 +488,13 @@ performance benchmark.
 |---|---|
 | `coverage/index.html` | Interactive HTML report |
 | `coverage/coverage-final.json` | Machine-readable detailed coverage |
-| `coverage/lcov.info` | LCOV data for future CI integration |
+| `coverage/lcov.info` | LCOV data; uploaded by CI |
 
 The coverage command is configured to produce text, HTML, JSON and LCOV.
 `coverage/` and `.vitest/` are ignored by Git and ESLint. Git ignore rules
-for the three report paths were verified. No minimum coverage threshold
-is enforced yet.
+for the three report paths were verified. This historical Step 5.2
+configuration did not enforce thresholds; Step 5.6 enforces them
+across the expanded frontend coverage scope.
 
 This historical baseline is limited to `src/utils/`. PR #46 merged
 Step 5.2 as `61b5575`. All 85 utility tests continue to pass and all
@@ -600,7 +602,7 @@ and test files; no backend, Maven or archived benchmark changes were
 reported. Step 5.3 PR #48 was squash-merged as `1c79fca`; post-merge
 regression and branch cleanup were reported successful. Step 5.4 final
 verification reconfirmed the 192 tests and the same V8 coverage values.
-Coverage remains informational; CI now uploads reports, while enforced thresholds remain planned.
+Step 5.6 enforces global coverage thresholds in the existing coverage command; CI also verifies nonempty report files.
 
 To run one component suite:
 
@@ -677,7 +679,7 @@ token expiration is not a timed E2E test; related expiry and 401 behavior
 is covered separately by earlier backend/component tests. API response
 metadata checks are not a database or log audit. No comprehensive
 penetration, performance load, concurrency, or network-failure race-condition
-testing is claimed. The suite now runs in CI; coverage quality gates remain planned.
+testing is claimed. The suite runs in CI as a required check independent of JaCoCo and Vitest coverage.
 
 Generated reports, traces, screenshots, test results and `.env.e2e`
 are kept out of Git; failure artifacts may contain synthetic credentials
@@ -736,14 +738,16 @@ Step 5.5 defines the `CryptoFlow CI` workflow in
   with older in-progress runs cancelled when superseded.
 
 ```text
-Push to main / Pull request to main
+Push to main / Pull request to main / Manual dispatch
     |
     +-- Backend Tests (251)
-    |     Maven clean verify -> JUnit / Testcontainers -> JaCoCo
+    |     Maven clean verify -> JUnit / Testcontainers -> JaCoCo report/check
+    |     -> verify nonempty coverage files
     |
     +-- Frontend Checks (192)
     |     npm ci -> generate benchmark dataset -> compare tracked dataset
-    |     -> Vitest/V8 -> TypeScript/Vite production build -> ESLint
+    |     -> Vitest/V8 coverage thresholds -> verify nonempty coverage files
+    |     -> TypeScript/Vite production build -> ESLint
     |
     +-- Playwright E2E Tests (75)
           npm ci -> install Chromium and Linux dependencies
@@ -754,8 +758,8 @@ Push to main / Pull request to main
 
 | Job | Commands / verification | Timeout |
 |---|---|---:|
-| Backend Tests | `bash ./mvnw --batch-mode --no-transfer-progress clean verify`; no development database required | 20 min |
-| Frontend Checks | `npm ci`, regenerate benchmark data and check `git diff --exit-code -- src/data/benchmarkResults.ts`, `npm run test:coverage`, `npm run build`, `npm run lint` from `frontend/` | 15 min |
+| Backend Tests | `bash ./mvnw --batch-mode --no-transfer-progress clean verify`; JaCoCo report/check and coverage-file verification; no development database required | 20 min |
+| Frontend Checks | `npm ci`, regenerate benchmark data and check `git diff --exit-code -- src/data/benchmarkResults.ts`, `npm run test:coverage` with thresholds, coverage-file verification, `npm run build`, `npm run lint` from `frontend/` | 15 min |
 | Playwright E2E Tests | Install Chromium with `npx playwright install --with-deps chromium`; build application using Maven `-DskipTests clean package`; run `npm run test:e2e` against dedicated services | 25 min |
 
 #### Isolated E2E job lifecycle
@@ -838,17 +842,107 @@ not add those counts again to the local test totals. JaCoCo and V8
 reports are generated independently; the previously documented
 local coverage baselines are not claimed as new Linux CI coverage
 measurements. E2E tests do not contribute to Vitest coverage.
-The PR-triggered runs and failure/recovery behavior have been verified
-as reported. Before Step 5.6, green CI is an informational PR check,
-not an enforced minimum-coverage or merge-protection policy.
-The push-to-main and manual triggers are configured; post-merge
-execution has not yet been verified. No deployment/CD, comprehensive
+Step 5.5 PR #52 was squash-merged as `f83740c`. Main-branch CI and
+manual workflow dispatch were both reported successful; feature branches
+were removed, and `main` was clean and synchronized with `origin/main`.
+Step 5.6 adds enforced coverage thresholds, nonempty coverage-file
+checks, and required PR status checks. No deployment/CD, comprehensive
 security audit, or cross-browser/device certification is implemented
-by this workflow alone. PR #52 is pending merge at this milestone.
+by this workflow alone.
 
 See the [root CI documentation](../README.md#continuous-integration-github-actions)
 for the complete project workflow and the [local E2E runbook](../README.md#run-playwright-e2e-tests)
 for reproducing tests on a workstation.
+
+### Frontend Coverage Quality Gates
+
+Step 5.6 enforces coverage in addition to unit and component test success.
+
+| Metric | Prior local baseline | Global minimum |
+|---|---:|---:|
+| Statements | 75.35% | 70% |
+| Branches | 76.98% | 70% |
+| Functions | 62.84% | 60% |
+| Lines | 75.53% | 70% |
+
+The existing `frontend/vitest.config.ts` retains test discovery,
+Node/jsdom configuration, V8 provider, coverage include/exclude
+patterns and text/HTML/JSON/LCOV reporters. The new configuration
+inside `test.coverage` is:
+
+```typescript
+thresholds: {
+  statements: 70,
+  branches: 70,
+  functions: 60,
+  lines: 70,
+  perFile: false,
+  autoUpdate: false,
+},
+```
+
+Thresholds apply globally to the existing frontend coverage scope,
+not to each individual file. They do not auto-update. The figures above
+are previous local measurements, not newly measured CI percentages.
+
+#### Local verification
+
+From `frontend/` on Windows:
+
+```powershell
+npm.cmd run test:coverage
+$LASTEXITCODE
+Test-Path coverage/index.html
+Test-Path coverage/coverage-final.json
+Test-Path coverage/lcov.info
+```
+
+Expected: 192 passing tests, exit code 0 and three existing report
+files. To verify failure behavior without modifying tracked settings:
+
+```powershell
+npm.cmd run test:coverage -- --coverage.thresholds.statements=100 --coverage.thresholds.branches=100 --coverage.thresholds.functions=100 --coverage.thresholds.lines=100
+$LASTEXITCODE
+npm.cmd run test:coverage
+$LASTEXITCODE
+```
+
+The temporary 100% override should fail even when all tests pass;
+the subsequent run returns to the official defaults. Do not use
+local CLI overrides to reduce or bypass CI thresholds. Ordinary
+`npm.cmd test` runs tests without coverage. The production build,
+ESLint and Playwright remain separate checks.
+
+#### CI integration and enforcement
+
+The Frontend Checks job continues to invoke `npm run test:coverage`,
+and now executes `Verify frontend coverage files` immediately afterward.
+It requires nonempty `coverage/index.html`, `coverage/coverage-final.json`
+and `coverage/lcov.info` relative to the frontend working directory.
+A missing or empty file fails the workflow. Build and lint follow if
+previous steps pass. Existing report upload conditions and 14-day
+retention remain unchanged; generated coverage files remain ignored.
+
+A classic branch protection rule targets `main`, requiring pull
+requests and the Backend Tests, Frontend Checks and Playwright E2E Tests
+checks without mandatory human approval in this solo-maintainer workflow.
+Both backend and frontend coverage failures independently blocked PR
+merging, as reported. See
+[Automated Quality Gates and Branch Protection](../README.md#automated-quality-gates-and-branch-protection)
+for the complete protection policy and backend verification.
+
+| Check | Reported result |
+|---|---|
+| Frontend gate verification and compatibility | 6/6 passed |
+| Normal CI coverage and file checks | Passed; 192 frontend tests, build and ESLint |
+| Temporary 100% frontend threshold probe | Frontend CI failed as intended |
+| Branch protection | PR displayed Merging is blocked |
+| Final recovery | Restore 70/70/60/70 thresholds; confirm all three jobs pass on final PR commit before merge |
+
+These probes modify only feature-branch coverage settings, not the
+application or functional tests. The regression baseline is 518 tests
+across three separate suites. Documentation, final merge and
+post-merge verification belong to Step 5.6.7.
 
 ### Manual integration acceptance checks
 
@@ -1027,9 +1121,13 @@ tests (251 backend, 192 Vitest, 75 Playwright) across separate suites.
 Step 5.4 was squash-merged in PR #50 as `968993c`; branch cleanup and
 a clean, synchronized `main` were confirmed. Step 5.5 implements the
 GitHub Actions pipeline; all three PR-triggered jobs passed, and the
-intentional failure/recovery workflow was verified. PR #52 and its
-post-merge verification remain pending. Required status checks,
-minimum-coverage quality gates and deployment/CD remain planned.
+intentional failure/recovery workflow was verified. PR #52 was
+squash-merged as `f83740c`; main CI, manual dispatch and branch cleanup
+were reported successful. Step 5.6 adds minimum-coverage gates,
+required CI checks and protection of main. Both independent gate
+failure probes blocked PR merging. Final restored-threshold CI, merge
+and post-merge verification remain completion checks. Deployment/CD
+remains planned.
 See the [backend coverage baseline](../README.md#backend-code-coverage-jacoco)
 for backend results and report-generation instructions.
 
@@ -1097,6 +1195,13 @@ for backend results and report-generation instructions.
 - [x] Step 5.5.3 — Frontend CI: Vitest/V8, benchmark data verification, build and ESLint
 - [x] Step 5.5.4 — Isolated Playwright E2E CI: 75 passing tests
 - [x] Step 5.5.5 — Failure detection, artifact retrieval, cleanup and recovery
-- [ ] Step 5.5.6 — PR #52 merge and post-merge verification
+- [x] Step 5.5.6 — PR #52 merge (`f83740c`), main CI, manual dispatch and branch cleanup
+- [x] Step 5.6.1 — Quality-gate planning and coverage baseline verification
+- [x] Step 5.6.2 — Backend JaCoCo coverage enforcement and compatibility (6/6)
+- [x] Step 5.6.3 — Frontend Vitest coverage enforcement and compatibility (6/6)
+- [x] Step 5.6.4 — CI quality-gate integration and coverage-file verification (6/6)
+- [x] Step 5.6.5 — Classic branch protection for main and required CI checks
+- [x] Step 5.6.6 — Independent backend and frontend failure probes block PR merging
+- [ ] Step 5.6.6–5.6.7 — Confirm restored thresholds and final green CI; documentation, squash merge and post-merge verification
 
 See the [main project documentation](../README.md) for backend architecture, API documentation, and cryptographic benchmark results.

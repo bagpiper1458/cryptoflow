@@ -55,6 +55,23 @@ jobs:
           --no-transfer-progress
           clean verify
 
+      - name: Verify backend coverage files
+        shell: bash
+        run: |
+          for file in \
+            target/jacoco.exec \
+            target/site/jacoco/index.html \
+            target/site/jacoco/jacoco.xml
+          do
+            if [[ ! -s "$file" ]]
+            then
+              echo "::error::Missing or empty coverage file: $file"
+              exit 1
+            fi
+
+            echo "Verified: $file"
+          done
+
       - name: Upload backend test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -113,6 +130,23 @@ jobs:
 
       - name: Run frontend tests and coverage
         run: npm run test:coverage
+
+      - name: Verify frontend coverage files
+        shell: bash
+        run: |
+          for file in \
+            coverage/index.html \
+            coverage/coverage-final.json \
+            coverage/lcov.info
+          do
+            if [[ ! -s "$file" ]]
+            then
+              echo "::error::Missing or empty coverage file: $file"
+              exit 1
+            fi
+
+            echo "Verified: $file"
+          done
 
       - name: Build frontend
         run: npm run build

@@ -45,6 +45,17 @@ export default defineConfig({
       ],
 
       reportsDirectory: './coverage',
+
+      // Frontend coverage quality gates.
+      thresholds: {
+        statements: 70,
+        branches: 70,
+        functions: 60,
+        lines: 70,
+
+        perFile: false,
+        autoUpdate: false,
+      },
     },
   },
 })
