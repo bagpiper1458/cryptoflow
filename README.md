@@ -148,9 +148,22 @@ Clean dependency installation, benchmark data generation (36 configurations,
 tracking checks were reported successful. The V8 report matches the Step 5.3
 baseline; E2E execution is not included in that coverage report. No new
 backend coverage percentages are asserted for this regression.
-The Step 5.4 pull request and post-merge verification remain pending.
-CI/CD, coverage-based quality gates and broader security, concurrency and
-cross-browser testing remain planned.
+Step 5.4 was squash-merged in PR #50 as `968993c`; branch cleanup and
+a clean, synchronized `main` were confirmed.
+
+Step 5.5 introduces GitHub Actions continuous integration (CI) in
+`.github/workflows/ci.yml`. Three independent Ubuntu 24.04 jobs verify
+the backend, frontend, and full-stack Chromium E2E suite on pull requests
+targeting `main` and pushes to `main`. The PR-triggered workflow passed
+all three jobs (251 backend tests, 192 Vitest tests and 75 E2E tests).
+The reported successful run showed approximately one minute for Backend
+Tests, 30 seconds for Frontend Checks, and three minutes for Playwright
+E2E Tests; these are observed workflow durations, not performance benchmarks.
+The intentional E2E failure, diagnostic artifacts, cleanup, removal of the
+temporary probe and successful recovery were reported verified. PR #52
+and post-merge verification remain pending. Required status checks,
+minimum-coverage quality gates, deployment/CD and broader security,
+concurrency and cross-browser testing remain planned.
 
 The application is intended for local development and testing only.
 
@@ -1094,7 +1107,7 @@ and test files; no backend, Maven or archived benchmark changes were
 reported. Step 5.3 PR #48 was squash-merged as `1c79fca`; post-merge
 regression and branch cleanup were reported successful. Step 5.4 final
 verification reconfirmed the 192 tests and the same V8 coverage values.
-Coverage remains informational; CI and enforced thresholds are planned.
+Coverage remains informational; CI now uploads reports, while enforced thresholds remain planned.
 
 See [Run Frontend Automated Tests](#run-frontend-automated-tests) for
 reproduction commands and [frontend README](frontend/README.md) for
@@ -1164,7 +1177,7 @@ token expiration is not a timed E2E test; related expiry and 401 behavior
 is covered separately by earlier backend/component tests. API response
 metadata checks are not a database or log audit. No comprehensive
 penetration, performance load, concurrency, or network-failure race-condition
-testing is claimed. CI and coverage quality gates remain planned.
+testing is claimed. The suite now runs in CI; coverage quality gates remain planned.
 
 Generated reports, traces, screenshots, test results and `.env.e2e`
 are kept out of Git; failure artifacts may contain synthetic credentials
@@ -1174,6 +1187,139 @@ Use only disposable test data.
 
 See [Run Playwright E2E Tests](#run-playwright-e2e-tests) for environment setup
 and execution commands.
+
+### Continuous Integration (GitHub Actions)
+
+Step 5.5 defines the `CryptoFlow CI` workflow in
+`.github/workflows/ci.yml` at the repository root.
+
+- **Events:** pushes to `main`, pull requests targeting `main`, and
+  manual dispatch (available after the workflow is present on the default
+  branch). The pull-request workflow runs against the PR merge reference.
+- **Runner:** each job uses an independent GitHub-hosted Ubuntu 24.04
+  environment. Jobs can run in parallel; no job depends on another job's
+  application processes or database.
+- **Runtime:** Eclipse Temurin Java 21, Maven Wrapper and Node.js
+  26.15.0, with locked frontend dependencies.
+- **Actions:** `actions/checkout@v7`, `actions/setup-java@v6`,
+  `actions/setup-node@v7`, and `actions/upload-artifact@v7`.
+  Maven and npm dependency caches are configured; npm still installs
+  dependencies using `npm ci`. Major-version action tags are not
+  immutable commit pins.
+- **Workflow permissions:** read-only repository contents, checkout
+  credentials not persisted, and concurrency grouped by Git reference
+  with older in-progress runs cancelled when superseded.
+
+```text
+Push to main / Pull request to main
+    |
+    +-- Backend Tests (251)
+    |     Maven clean verify -> JUnit / Testcontainers -> JaCoCo
+    |
+    +-- Frontend Checks (192)
+    |     npm ci -> generate benchmark dataset -> compare tracked dataset
+    |     -> Vitest/V8 -> TypeScript/Vite production build -> ESLint
+    |
+    +-- Playwright E2E Tests (75)
+          npm ci -> install Chromium and Linux dependencies
+          -> build Spring Boot JAR -> generate disposable credentials
+          -> isolated Compose MariaDB -> Spring Boot readiness
+          -> Playwright / Vite -> HTML report -> cleanup
+```
+
+| Job | Commands / verification | Timeout |
+|---|---|---:|
+| Backend Tests | `bash ./mvnw --batch-mode --no-transfer-progress clean verify`; no development database required | 20 min |
+| Frontend Checks | `npm ci`, regenerate benchmark data and check `git diff --exit-code -- src/data/benchmarkResults.ts`, `npm run test:coverage`, `npm run build`, `npm run lint` from `frontend/` | 15 min |
+| Playwright E2E Tests | Install Chromium with `npx playwright install --with-deps chromium`; build application using Maven `-DskipTests clean package`; run `npm run test:e2e` against dedicated services | 25 min |
+
+#### Isolated E2E job lifecycle
+
+The E2E job uses the same checked-in `compose.e2e.yaml`,
+`e2e/application.properties`, `frontend/vite.e2e.config.ts` and
+`frontend/playwright.config.ts` as the local E2E workflow.
+It creates random, job-scoped Base64 credentials for
+`E2E_MARIADB_PASSWORD`, `E2E_MARIADB_ROOT_PASSWORD` and
+`E2E_JWT_SECRET_BASE64` via OpenSSL. Values are masked in runner logs
+and written to an ignored `.env.e2e` with restricted permissions and
+to `GITHUB_ENV` for the remaining job steps. No production secrets or
+local development credentials are required.
+
+Docker Compose creates the `cryptoflow-e2e` project and polls database
+health. The job starts the repackaged Spring Boot JAR in the background
+and polls the HTTP status endpoint on port 8081 until it responds
+successfully; a process-exit check and bounded retry loop prevent
+waiting indefinitely. Playwright starts its own Vite server on 5174,
+which proxies API requests to port 8081. The MariaDB database
+`cryptoflow_e2e` listens through host port 3307. Playwright uses
+Chromium with one worker and real backend requests. The frontend CI
+job uses MSW/jsdom instead and does not depend on this database.
+
+Cleanup is scheduled with the `always()` condition, including after a
+test failure. It stops the background JVM, removes the disposable
+Compose project and database volume, and removes the temporary
+environment file. Volume deletion in the CI runner is intentional;
+do not use this destructive cleanup command against a persistent
+local development database.
+
+#### Test reports and diagnostics
+
+Open the repository's [Actions tab](https://github.com/bagpiper1458/cryptoflow/actions),
+select the workflow run, inspect the individual job logs, and download
+artifacts from the run summary. The workflow uses 14-day artifact retention.
+
+| Artifact | Path in its runner | Upload condition |
+|---|---|---|
+| `backend-test-reports` | `target/surefire-reports/` | Unless cancelled, if files exist |
+| `backend-coverage` | `target/site/jacoco/` | Unless cancelled, if files exist |
+| `frontend-coverage` | `frontend/coverage/` | Unless cancelled, if files exist |
+| `playwright-report` | `frontend/playwright-report/` | Unless cancelled, if files exist |
+| `playwright-failure-artifacts` | `frontend/test-results/` | E2E job failure, if files exist |
+| `e2e-backend-log` | Runner temp directory, `cryptoflow-e2e.log` | E2E job failure, if file exists |
+
+The HTML coverage and Playwright reports can be inspected after
+downloading and extracting the respective artifacts. Traces and
+screenshots may contain disposable test credentials and other test
+data. Log masking is not general artifact sanitization; do not
+include real secrets, production data, or blindly publish failure
+artifacts. Reports are not committed to Git.
+
+#### Reported CI verification
+
+The first PR-triggered backend/frontend run passed both jobs, with
+reported durations of about one minute and 37 seconds respectively.
+After adding the E2E job and fixing its YAML indentation, the three-job
+PR run passed:
+
+| Job | Tests | Reported result | Observed duration |
+|---|---:|---|---|
+| Backend Tests | 251 | PASS | ~1 min |
+| Frontend Checks | 192 | PASS | ~30 sec |
+| Playwright E2E Tests | 75 | PASS | ~3 min |
+| **Total** | **518** | **PASS** | Parallel jobs; durations are not additive |
+
+A temporary `frontend/e2e/ci-failure-probe.spec.ts` deliberately
+asserted an incorrect value after loading the real homepage.
+The reported failure/recovery checklist passed all ten checks:
+normal artifacts existed, the probe caused the E2E job to fail as
+intended (75 normal tests plus one failing probe), the independent
+backend/frontend checks still passed, failure artifacts and backend
+logs were available, and E2E cleanup succeeded. Removing the probe
+and pushing the fix restored all three jobs and the 75-test E2E
+baseline. The temporary failure test is not part of the final suite.
+
+The CI workflow verifies the existing 518 automated tests; it does
+not add those counts again to the local test totals. JaCoCo and V8
+reports are generated independently; the previously documented
+local coverage baselines are not claimed as new Linux CI coverage
+measurements. E2E tests do not contribute to Vitest coverage.
+The PR-triggered runs and failure/recovery behavior have been verified
+as reported. Before Step 5.6, green CI is an informational PR check,
+not an enforced minimum-coverage or merge-protection policy.
+The push-to-main and manual triggers are configured; post-merge
+execution has not yet been verified. No deployment/CD, comprehensive
+security audit, or cross-browser/device certification is implemented
+by this workflow alone. PR #52 is pending merge at this milestone.
 
 ### Frontend Verification
 
@@ -1341,8 +1487,9 @@ The 251 backend tests were unchanged during frontend-only development and
 were rerun successfully during Step 5.1 with JaCoCo enabled. Step 5.2
 added 85 frontend utility unit tests; Step 5.3 adds 107 component and
 integration tests. Step 5.4 added 75 Playwright tests and reconfirmed the
-251 backend and 192 Vitest tests. Build and lint checks are not substitutes
-for automated tests.
+251 backend and 192 Vitest tests. Step 5.5 automates all three suites in
+GitHub Actions (518 tests in total across separate jobs). Build and lint
+checks are not substitutes for automated tests.
 
 ## Performance Benchmarking
 
@@ -1470,6 +1617,7 @@ for reproduction commands.
 | Frontend DOM Environment | jsdom 31.3.0 |
 | Frontend HTTP Mocking | MSW 3.0.11 |
 | Browser E2E Testing | @playwright/test 1.66.1, Chromium |
+| Continuous Integration | GitHub Actions, Ubuntu 24.04 |
 | Frontend Routing | React Router 8.5.4 |
 | UI Styling | Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5 |
 | Icons | Lucide React 1.91.0 |
@@ -1498,7 +1646,7 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| CI/CD | GitHub Actions |
+| Continuous delivery / deployment | GitHub Actions (planned) |
 | Application Containerization | Docker |
 | Reverse Proxy | Nginx |
 | Container Orchestration | Kubernetes |
@@ -1511,6 +1659,9 @@ for reproduction commands.
 
 ```text
 cryptoflow/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── frontend/
 │   ├── e2e/
 │   │   ├── helpers/
@@ -1897,9 +2048,14 @@ cryptoflow/
 - [x] Step 5.4.7 — User isolation and operation ownership (6/6)
 - [x] Step 5.4.8 — Responsive browser viewport tests (8/8)
 - [x] Step 5.4.9 — Final regression: 251 JUnit, 192 Vitest, 75 Playwright; build, lint and artifact checks
-- [ ] Step 5.4 — Pull request merge and post-merge verification
+- [x] Step 5.4 — Pull request merge (#50, `968993c`) and branch cleanup
+- [x] Step 5.5.1 — GitHub Actions workflow infrastructure and PR triggers
+- [x] Step 5.5.2 — Backend CI: Maven verify, Testcontainers and JaCoCo
+- [x] Step 5.5.3 — Frontend CI: Vitest/V8, benchmark data verification, build and ESLint
+- [x] Step 5.5.4 — Isolated Playwright E2E CI: 75 passing tests
+- [x] Step 5.5.5 — Failure detection, artifact retrieval, cleanup and recovery
+- [ ] Step 5.5.6 — PR #52 merge and post-merge verification
 - [ ] Dedicated error/recovery and cancellation race-condition regression coverage
-- [ ] Step 5.5 — GitHub Actions CI pipeline and automated build/test verification
 - [ ] Step 5.6 — Automated quality gates and targeted coverage improvements
 - [ ] Step 5.7 — Testing documentation and final verification
 - [ ] Continuous delivery pipeline
