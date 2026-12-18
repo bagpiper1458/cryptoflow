@@ -170,8 +170,20 @@ coverage. CI verifies the required coverage files are nonempty.
 Backend gate, frontend gate and CI integration each passed six reported
 checks. A classic branch protection rule targeting main was created;
 separate deliberate backend and frontend threshold failures each
-blocked PR merging. Final restored-threshold CI, documentation,
-squash merge and post-merge verification remain completion checks.
+blocked PR merging. Step 5.6 was squash-merged as PR #54 (`6a75919`);
+branch cleanup and synchronization with `origin/main` were confirmed.
+Step 5.7 consolidates the testing documentation and final regression
+baseline. On 2026-12-19, Maven verified all 251 backend tests (zero
+failures/errors/skips), JaCoCo gates passed, and 192 Vitest tests passed
+in eight files. Production build and ESLint passed; 75 Chromium E2E
+tests were also reported passing, for 518 tests across three independent
+suites. JaCoCo reports 95.88% instructions, 83.50% branches and 95.06%
+lines; V8 reports 75.35% statements, 76.98% branches, 62.84% functions
+and 75.53% lines. Earlier JMH compatibility passed; the final smoke
+transcript was not supplied. See [Testing and Verification Guide](docs/TESTING.md)
+for commands, scope, limitations and final sign-off checks. The final
+documentation PR CI and merge are pending.
+
 Deployment/CD and broader security, concurrency and cross-browser
 testing remain planned.
 
@@ -784,6 +796,10 @@ page requests. No account deletion or retention API is implemented.
 
 The project emphasizes correctness, reproducibility,
 and regression testing through automated verification.
+
+For the consolidated Phase 5 regression record, local reproduction
+instructions, report locations, quality gates, and known limitations, see
+[docs/TESTING.md](docs/TESTING.md).
 
 ### Testing Strategies
 
@@ -1486,7 +1502,7 @@ to edit repository rules can still change the policy.
 | Step 5.6.5 Branch protection | Rule targeting main created |
 | Step 5.6.6 Backend-only negative probe | Temporary 100% backend thresholds caused Backend CI failure; PR showed Merging is blocked |
 | Step 5.6.6 Frontend-only negative probe | Backend thresholds restored; temporary 100% frontend thresholds caused Frontend CI failure; PR showed Merging is blocked |
-| Final recovery and merge | Restore official thresholds; confirm all three checks pass on final PR commit before squash merge and verify main CI |
+| Final recovery and merge | PR #54 squash-merged as `6a75919`; feature branch removed and main synchronized. Final local regressions confirmed official gates pass. |
 
 The deliberate failure probes must not be merged with elevated
 thresholds still present. These acceptance checks verify enforcement
@@ -2239,9 +2255,14 @@ cryptoflow/
 - [x] Step 5.6.4 — CI quality-gate integration and coverage-file verification (6/6)
 - [x] Step 5.6.5 — Classic branch protection for main and required CI checks
 - [x] Step 5.6.6 — Independent backend and frontend failure probes block PR merging
-- [ ] Step 5.6.6–5.6.7 — Confirm restored thresholds and final green CI; documentation, squash merge and post-merge verification
+- [x] Step 5.6.7 — Quality gates and branch protection squash merge (PR #54, `6a75919`), branch cleanup and synchronized main
 - [ ] Targeted additional coverage improvements and error-path regression tests
-- [ ] Step 5.7 — Testing documentation and final verification
+- [x] Step 5.7.2 — Backend final regression (251/251; JaCoCo gates passed)
+- [x] Step 5.7.3 — Frontend final regression (192/192; V8 gates, build and lint passed)
+- [x] Step 5.7.4 — Full-stack E2E final regression (75/75, developer-reported)
+- [ ] Step 5.7.5 — Confirm final JMH smoke execution record (earlier compatibility passed)
+- [x] Step 5.7.6 — Comprehensive testing documentation ([guide](docs/TESTING.md))
+- [ ] Step 5.7.7 — Final documentation PR CI, squash merge and post-merge verification
 - [ ] Continuous delivery pipeline
 
 ### Phase 6 — Concurrency and System Design

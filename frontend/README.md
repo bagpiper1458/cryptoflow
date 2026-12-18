@@ -937,12 +937,12 @@ for the complete protection policy and backend verification.
 | Normal CI coverage and file checks | Passed; 192 frontend tests, build and ESLint |
 | Temporary 100% frontend threshold probe | Frontend CI failed as intended |
 | Branch protection | PR displayed Merging is blocked |
-| Final recovery | Restore 70/70/60/70 thresholds; confirm all three jobs pass on final PR commit before merge |
+| Final recovery | PR #54 squash-merged as `6a75919`; official thresholds pass in final local regression |
 
 These probes modify only feature-branch coverage settings, not the
 application or functional tests. The regression baseline is 518 tests
-across three separate suites. Documentation, final merge and
-post-merge verification belong to Step 5.6.7.
+across three separate suites. PR #54 was squash-merged as `6a75919`;
+feature-branch cleanup and main synchronization were confirmed.
 
 ### Manual integration acceptance checks
 
@@ -1109,6 +1109,9 @@ default 500 kB warning was absent.
 
 ### Testing scope
 
+See [Comprehensive Testing and Verification](../docs/TESTING.md) for the
+final regression record, reproducible commands and CI sign-off checklist.
+
 Step 5.1 introduced JaCoCo backend coverage reporting in the root Maven
 project (PR #44, `0737d2c`). All 251 existing backend tests still passed,
 JMH profile compatibility passed, and post-merge coverage remained unchanged.
@@ -1125,9 +1128,20 @@ intentional failure/recovery workflow was verified. PR #52 was
 squash-merged as `f83740c`; main CI, manual dispatch and branch cleanup
 were reported successful. Step 5.6 adds minimum-coverage gates,
 required CI checks and protection of main. Both independent gate
-failure probes blocked PR merging. Final restored-threshold CI, merge
-and post-merge verification remain completion checks. Deployment/CD
-remains planned.
+failure probes blocked PR merging. Step 5.6 was squash-merged as PR #54
+(`6a75919`), with branch cleanup and synchronization confirmed.
+
+Step 5.7 final local verification on 2026-12-19 recorded 192 passing
+Vitest tests in eight files (4.17 s), global V8 coverage of 75.35%
+statements, 76.98% branches, 62.84% functions and 75.53% lines, and
+successful TypeScript/Vite build (485 ms) and ESLint. The 75-test
+Chromium E2E regression was reported passing. Together with 251
+passing backend tests, the automated regression baseline is 518 tests
+across three suites. The [Testing and Verification Guide](../docs/TESTING.md)
+documents the reproduction workflow, coverage results, CI gates and
+known limitations. Earlier JMH compatibility was verified; the final
+smoke transcript was not supplied. Final documentation PR CI and merge
+remain pending. Deployment/CD remains planned.
 See the [backend coverage baseline](../README.md#backend-code-coverage-jacoco)
 for backend results and report-generation instructions.
 
@@ -1202,6 +1216,12 @@ for backend results and report-generation instructions.
 - [x] Step 5.6.4 — CI quality-gate integration and coverage-file verification (6/6)
 - [x] Step 5.6.5 — Classic branch protection for main and required CI checks
 - [x] Step 5.6.6 — Independent backend and frontend failure probes block PR merging
-- [ ] Step 5.6.6–5.6.7 — Confirm restored thresholds and final green CI; documentation, squash merge and post-merge verification
+- [x] Step 5.6.7 — Quality gates and branch protection squash merge (PR #54, `6a75919`), branch cleanup and synchronized main
+
+- [x] Step 5.7.3 — Frontend final regression (192/192; coverage gates, build and lint passed)
+- [x] Step 5.7.4 — Browser E2E final regression (75/75, developer-reported)
+- [ ] Step 5.7.5 — Confirm final JMH smoke execution record (earlier compatibility passed)
+- [x] Step 5.7.6 — Comprehensive testing documentation ([guide](../docs/TESTING.md))
+- [ ] Step 5.7.7 — Final documentation PR CI, squash merge and post-merge verification
 
 See the [main project documentation](../README.md) for backend architecture, API documentation, and cryptographic benchmark results.
