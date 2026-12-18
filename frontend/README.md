@@ -15,6 +15,8 @@ The web interface for the CryptoFlow cryptographic processing and benchmarking p
 | Tailwind CSS / Vite plugin | 4.3.5 |
 | Lucide React | 1.91.0 |
 | ESLint | 10.17.0 |
+| Vitest | 5.1.2 |
+| @vitest/coverage-v8 | 5.1.2 |
 | Axios | Locked in `package-lock.json` |
 | Recharts | 3.11.3 |
 | Web Crypto, TextEncoder/TextDecoder, Base64 | Browser APIs |
@@ -90,8 +92,11 @@ src/
 │   └── ProtectedRoute.tsx
 ├── utils/
 │   ├── cryptoValidation.ts
+│   ├── cryptoValidation.test.ts
 │   ├── encoding.ts
-│   └── formatters.ts
+│   ├── encoding.test.ts
+│   ├── formatters.ts
+│   └── formatters.test.ts
 ├── App.tsx           # BrowserRouter and AuthProvider composition
 ├── index.css         # Tailwind CSS and design tokens
 └── main.tsx          # React entry point
@@ -100,6 +105,8 @@ src/
 React Router uses declarative nested routes and `Outlet` to render pages inside the appropriate public or authenticated workspace layout.
 Tailwind CSS is integrated through `@tailwindcss/vite`; design tokens are defined using `@theme` in `src/index.css`.
 Lucide React supplies SVG icons.
+The standalone `vitest.config.ts` in the frontend root configures the Node
+unit test environment and V8 coverage for `src/utils/`.
 
 ## Routes
 
@@ -376,7 +383,85 @@ navigate to Benchmarks using an in-app link. Check the entry request, then the
 on-demand benchmark and chart requests. Test the route fallback with slow-network
 emulation, then restore normal throttling.
 
-Nine route scenarios, including the not-found page, have passed reported manual browser checks. Tailwind CSS and Lucide icons render locally. Post-merge routing dependency installation, build and lint passed. Build and lint for the API integration changes were also reported successful. Automated frontend unit, integration, and browser end-to-end tests are not yet implemented.
+Nine route scenarios, including the not-found page, have passed reported manual browser checks. Tailwind CSS and Lucide icons render locally. Post-merge routing dependency installation, build and lint passed. Build and lint for the API integration changes were also reported successful. Frontend utility unit tests are now implemented; automated component integration and browser end-to-end tests remain planned.
+
+### Frontend unit testing with Vitest
+
+Vitest 5.1.2 and V8 coverage 5.1.2 are installed as development dependencies.
+The standalone `vitest.config.ts` runs `src/utils/**/*.test.ts` in the Node
+environment, excluding test files from coverage. The utility tests do not
+depend on a running backend, database, browser, or Vite development server.
+
+From `frontend/`:
+
+```bash
+npm ci
+npm test
+npm run test:coverage
+npm run build
+npm run lint
+```
+
+On Windows PowerShell:
+
+```powershell
+npm.cmd ci
+npm.cmd test
+npm.cmd run test:coverage
+Start-Process (Resolve-Path coverage/index.html).Path
+npm.cmd run build
+npm.cmd run lint
+```
+
+| Script | Purpose |
+|---|---|
+| `npm test` | Run the test suite once |
+| `npm run test:watch` | Interactive watch mode |
+| `npm run test:coverage` | Run the suite with V8 coverage |
+
+#### Utility test coverage baseline
+
+| Source | Passing tests | Statements | Branches | Functions | Lines |
+|---|---:|---:|---:|---:|---:|
+| `encoding.ts` | 31 | 100% | 100% | 100% | 100% |
+| `cryptoValidation.ts` | 34 | 100% | 100% | 100% | 100% |
+| `formatters.ts` | 20 | 100% | 100% | 100% | 100% |
+| **All tested utilities** | **85** | **100%** | **100%** | **100%** | **100%** |
+
+The final local run reported 3 passing test files, 85/85 passing tests,
+263 ms total duration, and every coverage metric at 100% for these three
+utility modules. Production build and ESLint were reported successful.
+The 263 ms duration is one unit test execution, not an application
+performance benchmark.
+
+- Encoding: arbitrary binary round trips across all 256 byte values,
+  valid padded/unpadded Base64, noncanonical and malformed Base64, UTF-8
+  byte lengths, Chinese text and emoji, BOM preservation, invalid Unicode
+  and invalid UTF-8.
+- Crypto validation: 16-byte key, required plaintext up to 65,536 UTF-8
+  bytes, payload bounds of 28–65,564 bytes, including the same Base64
+  length for distinct decoded sizes, optional AAD up to 4,096 UTF-8 bytes,
+  and secure-context key generation. Tests use synthetic payloads and a
+  deterministic mock of `window.crypto.getRandomValues`; they do not test
+  actual AES-GCM encryption, browser entropy or cryptographic security.
+  Mocked browser globals are restored after each key generation test.
+- Formatting: numeric grouping, valid and invalid timestamps, equivalent
+  offset timestamps, percentage rounding and zero denominators.
+
+| Coverage report | Purpose |
+|---|---|
+| `coverage/index.html` | Interactive HTML report |
+| `coverage/coverage-final.json` | Machine-readable detailed coverage |
+| `coverage/lcov.info` | LCOV data for future CI integration |
+
+The coverage command is configured to produce text, HTML, JSON and LCOV.
+`coverage/` and `.vitest/` are ignored by Git and ESLint. Git ignore rules
+for the three report paths were verified. No minimum coverage threshold
+is enforced yet.
+
+This baseline is limited to `src/utils/` and does not measure the rest of
+the frontend, such as React components, hooks, API clients or routes.
+Component integration and end-to-end testing are planned next.
 
 ### Manual integration acceptance checks
 
@@ -543,12 +628,16 @@ default 500 kB warning was absent.
 
 ### Testing scope
 
-Step 5.1 introduces JaCoCo backend coverage reporting in the root Maven
-project. All 251 existing backend tests still pass, and JMH profile
-compatibility was reported passing. JaCoCo does not measure React or
-TypeScript coverage. Vitest unit tests, React Testing Library/MSW component
-integration tests, and Playwright browser end-to-end tests are planned for
-Phase 5. See the [backend coverage baseline](../README.md#backend-code-coverage-jacoco)
+Step 5.1 introduced JaCoCo backend coverage reporting in the root Maven
+project (PR #44, `0737d2c`). All 251 existing backend tests still passed,
+JMH profile compatibility passed, and post-merge coverage remained unchanged.
+JaCoCo does not measure React or TypeScript coverage. Step 5.2 adds 85
+passing Vitest utility tests and a scoped 100% coverage baseline. Across
+the latest separately reported backend and frontend runs, there are 336
+passing automated tests. React Testing Library/MSW component integration,
+Playwright browser end-to-end tests, CI and minimum-coverage quality gates
+remain planned; the Step 5.2 pull request and post-merge checks are pending.
+See the [backend coverage baseline](../README.md#backend-code-coverage-jacoco)
 for backend results and report-generation instructions.
 
 ## Development Status
@@ -592,7 +681,10 @@ for backend results and report-generation instructions.
 - [x] Matrix, AES, amortization, memory allocation and methodology visualizations
 - [x] Benchmark dashboard production build, ESLint, and 24 manual integration checks
 - [x] Optimization PR merge and post-merge verification (#42)
-- [ ] Step 5.2 — Frontend unit testing with Vitest
+- [x] Step 5.2 — Frontend unit testing with Vitest and V8 coverage
+- [x] Step 5.2 — 85/85 utility tests passed; 100% coverage of three utility modules
+- [x] Step 5.2 — Production build, ESLint and coverage artifact ignore rules verified
+- [ ] Step 5.2 — Pull request merge and post-merge verification
 - [ ] Step 5.3 — React Testing Library and MSW component integration tests
 - [ ] Step 5.4 — Playwright browser end-to-end testing
 
