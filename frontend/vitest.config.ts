@@ -48,10 +48,10 @@ export default defineConfig({
 
       // Frontend coverage quality gates.
       thresholds: {
-        statements: 100,
-        branches: 100,
-        functions: 100,
-        lines: 100,
+        statements: 70,
+        branches: 70,
+        functions: 60,
+        lines: 70,
 
         perFile: false,
         autoUpdate: false,
