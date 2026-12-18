@@ -121,18 +121,23 @@ The initial backend coverage baseline is 95.88% instructions,
 Step 5.1 was squash-merged in PR #44 as `0737d2c`; post-merge coverage
 matched the baseline and branch cleanup confirmed a clean `main`.
 
-Step 5.2 introduces Vitest 5.1.2 and V8 coverage for the three frontend
-utility modules. All 85 frontend unit tests passed (31 encoding, 34
-cryptographic input validation, and 20 formatting tests). The reported
-coverage run achieved 100% statements, branches, functions, and lines
-within `frontend/src/utils/`. The backend and frontend suites together
-contain **336 passing automated tests** across their latest reported runs;
-the backend suite was last verified separately in Step 5.1. Frontend
-production build and ESLint passed, and the test artifacts are ignored.
-The Step 5.2 pull request and post-merge verification are pending.
-Component integration, browser end-to-end tests, CI/CD, and coverage-based
-quality gates remain planned. The utility coverage result does not measure
-the entire frontend.
+Step 5.2 introduced Vitest 5.1.2 and V8 coverage for the three frontend
+utility modules (85 tests, 100% utility statement, branch, function and
+line coverage). The changes were squash-merged in PR #46 as `61b5575`;
+the utility suite passed again during Step 5.3.
+
+Step 5.3 adds React Testing Library, user-event, jest-dom, jsdom and MSW
+component integration testing. The 107 new tests cover backend status,
+authentication, cryptographic forms, dashboard and paginated history.
+All eight frontend test files (192 tests) were reported passing, with
+75.35% statements, 76.98% branches, 62.84% functions and 75.53% lines
+across the expanded frontend coverage scope. The three utilities retain
+100% coverage. Together with the 251 previously verified backend tests,
+there are **443 passing automated tests** across separate reported runs.
+Frontend production build, ESLint and artifact ignore checks were
+reported successful; the Step 5.3 pull request and post-merge checks
+remain pending. Browser end-to-end testing, CI/CD and coverage-based
+quality gates remain planned.
 
 The application is intended for local development and testing only.
 
@@ -415,7 +420,7 @@ This is a server-side text encryption demonstration, not a zero-knowledge or cli
 - History content is keyed by the session token. Leaving the page or switching sessions resets local pagination state; no history state is persisted to browser storage.
 - No new dependencies, backend API changes or database migrations are required.
 
-The backend enforces user ownership and provides newest-first ordering by timestamp and ID. Only successful operation metadata is returned; keys, plaintext, ciphertext and AAD are not stored in operation records. Offset-based pagination can shift when records are added concurrently. Statistics and history are independent requests, not an atomic database snapshot. Page and size are not stored in the URL. Filtering, deletion and export are outside this milestone. Client request cancellation does not guarantee server-side cancellation; dedicated race-condition tests remain planned.
+The backend enforces user ownership and provides newest-first ordering by timestamp and ID. Only successful operation metadata is returned; keys, plaintext, ciphertext and AAD are not stored in operation records. Offset-based pagination can shift when records are added concurrently. Statistics and history are independent requests, not an atomic database snapshot. Page and size are not stored in the URL. Filtering, deletion and export are outside this milestone. Client request cancellation does not guarantee server-side cancellation. Step 5.3 tests dashboard/history abort signals on unmount; additional cancellation race-condition tests remain planned.
 
 ### Frontend Performance Benchmark Dashboard
 
@@ -769,6 +774,9 @@ and regression testing through automated verification.
 - OpenAPI bearer security scheme and public/protected operation contract testing.
 - Frontend utility unit and parameterized testing with Vitest.
 - Browser API mocking for secure-context key generation and V8 coverage reporting.
+- React Testing Library, user-event and jsdom component integration tests.
+- MSW HTTP response mocking, request assertions, independent loading/error
+  states, pagination efficiency, cancellation signals and session lifecycle verification.
 
 ### Verification Results
 
@@ -926,11 +934,12 @@ for commands.
 ### Frontend Unit Testing and Coverage (Vitest)
 
 Step 5.2 adds Vitest 5.1.2 and `@vitest/coverage-v8` 5.1.2 as development
-dependencies. The standalone `frontend/vitest.config.ts` uses the Node
-test environment, discovers `src/utils/**/*.test.ts`, and restricts
-coverage to utility source files, excluding test files. These tests do
-not require a running browser, Spring Boot, or MariaDB. The TypeScript
-and production Vite configurations remain unchanged.
+dependencies. The initial Step 5.2 Vitest configuration used the Node
+test environment, discovered `src/utils/**/*.test.ts`, and scoped
+coverage to utility source files. Step 5.3 expands test discovery and
+coverage as described below. These tests do not require a running browser,
+Spring Boot, or MariaDB. The TypeScript and production Vite configurations
+remain unchanged.
 
 | Source module | Passing tests | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|---:|
@@ -964,18 +973,112 @@ invalid dates, percentage rounding, and zero denominators.
 | Coverage artifact ignore rules | Verified |
 | Frontend feature source, backend and archived JMH data | Unchanged in reported Git diff |
 
-The 100% figure applies only to `encoding.ts`, `cryptoValidation.ts` and
-`formatters.ts` under `frontend/src/utils/`. It is not whole-frontend
-coverage or a security guarantee. React components, hooks, API interactions
-and browser end-to-end behavior require separate automated tests. The V8
-coverage configuration generates text, HTML, JSON and LCOV output; generated
-`coverage/` and `.vitest/` directories are excluded from Git and ESLint.
+The original 100% baseline applies only to the three utility modules.
+The Step 5.2 merge was confirmed as PR #46 (`61b5575`); these 85 cases
+also pass within the current expanded suite.
 
-The 251 previously verified backend tests plus these 85 frontend tests give
-336 passing tests across the respective reported suites; they were not
-executed in one combined test run. See [Run Frontend Unit Tests](#run-frontend-unit-tests)
-for reproduction commands. Coverage reporting is informational at this stage;
-minimum thresholds and CI enforcement remain planned.
+### Frontend Component Integration Testing (React Testing Library and MSW)
+
+The React plugin is enabled in the standalone Vitest configuration.
+The default environment remains Node for utility tests; component test files
+opt into jsdom, configured with the synthetic origin
+`http://cryptoflow.test/`. Test discovery includes TypeScript `.test.ts`
+and `.test.tsx` files. Shared setup loads jest-dom matchers, cleans up rendered
+components after each test, and starts, resets and closes the MSW server.
+MSW v3 handlers use the `msw/http` entry point and strict unhandled-frame
+checking (`onUnhandledFrame: 'error'`).
+
+React Testing Library and user-event exercise real React components, hooks,
+utilities and Axios requests. MSW supplies controlled HTTP responses rather
+than requiring a running Spring Boot service or MariaDB instance. The
+authentication suite uses the real AuthProvider with a test router; other
+component suites supply an authenticated context fixture. Test tokens and
+payloads are synthetic, not real JWTs or AES-GCM results. Dashboard chart
+rendering is mocked while the real distribution calculation and chart-data
+selection are exercised. Responsive DOM content is checked, but native
+layout, actual clipboard permissions, browser rendering and real backend
+authorization are not established by these tests. Browser E2E and further
+race-condition regression work remain planned.
+
+| Test file (relative to `frontend/src/`) | Passing tests |
+|---|---:|
+| `utils/encoding.test.ts` | 31 |
+| `utils/cryptoValidation.test.ts` | 34 |
+| `utils/formatters.test.ts` | 20 |
+| `components/BackendStatus.test.tsx` | 8 |
+| `components/AuthIntegration.test.tsx` | 27 |
+| `components/crypto/CryptoForm.test.tsx` | 30 |
+| `pages/DashboardPage.test.tsx` | 16 |
+| `pages/HistoryPage.test.tsx` | 26 |
+| **Total (8 files)** | **192** |
+
+The five new component/integration suites contribute 107 tests; all 85
+existing utility tests continue to pass. Together with the 251 backend
+tests last verified separately in Step 5.1, the project has 443 passing
+automated tests across the latest reported runs, not one combined run.
+
+- Backend status: loading, connected/unexpected responses, error mapping,
+  retry and request cleanup.
+- Authentication: registration validation and errors, login/profile
+  requests, protected-route behavior, in-memory session management,
+  logout, current-token versus other-token HTTP 401 behavior, and
+  expiry checks on focus/visibility events.
+- Encryption/decryption: real form and API integration, UTF-8/Base64
+  request preparation, Bearer headers, test key generation and visibility,
+  binary decryption fallback, input validation, error display,
+  duplicate-submit prevention, stale-result clearing, clipboard and
+  navigation cleanup.
+- Dashboard: statistics and recent activity, API parameters and headers,
+  distribution percentages and positive chart segments, empty/loading/error
+  states, refresh/retry, unmount cancellation signals and session changes.
+- Operation history: desktop table and mobile card data, independent
+  statistics/history states, server-side pagination and page-size reset,
+  maximum accessible page, out-of-range and empty-state recovery, request
+  efficiency, refresh/retry, unmount cancellation signals and session reset.
+
+#### Expanded frontend coverage baseline
+
+Step 5.3 broadens the V8 coverage scope to `src/**/*.{ts,tsx}`, excluding
+test/spec files, `src/test/**`, `src/types/**`, and `src/data/**`.
+The V8 report shows:
+
+| Scope | Statements | Branches | Functions | Lines |
+|---|---:|---:|---:|---:|
+| **All included frontend source** | **75.35%** | **76.98%** | **62.84%** | **75.53%** |
+| `src/api` | 96.42% | 94.11% | 100% | 96.42% |
+| `src/components` (direct files) | 79.56% | 90.62% | 57.14% | 79.12% |
+| `src/components/crypto` | 96.66% | 89.47% | 100% | 96.62% |
+| `src/components/dashboard` | 100% | 100% | 100% | 100% |
+| `src/components/history` | 96.29% | 94.44% | 100% | 96.29% |
+| `src/contexts` | 97.36% | 90.32% | 100% | 97.36% |
+| `src/hooks` | 96.66% | 77.77% | 100% | 96.36% |
+| `src/pages` | 26.12% | 43% | 27.27% | 26.85% |
+| `src/routes` | 20% | 100% | 10% | 21.05% |
+| `src/utils` | 100% | 100% | 100% | 100% |
+
+DashboardPage, EncryptPage, DecryptPage, ProtectedRoute, the dashboard
+components and all three utility modules recorded 100% for the four
+reported metrics. HistoryPage recorded 91.3% statement/line, 93.93% branch
+and 100% function coverage. App/entry-point composition, public pages
+(including the benchmark dashboard), layouts and some navigation
+components remain untested by the automated suite. Coverage is not a
+proof of correctness, security or complete browser behavior. The broader
+scope is not directly comparable with Step 5.2's utility-only baseline.
+
+Final local verification: 192/192 frontend tests reported passing,
+production build and ESLint reported passing after a TypeScript test
+fix, V8 report generated, and tracked Git differences checked with no
+whitespace errors. Coverage output, dependencies, production build
+artifacts and `.env` are ignored and not tracked. The reported changes
+are limited to frontend development dependencies, Vitest configuration
+and test files; no backend, Maven or archived benchmark changes were
+reported. Clean-install output for this milestone and post-merge
+verification are not yet recorded. Coverage remains informational; CI
+and enforced thresholds are planned.
+
+See [Run Frontend Automated Tests](#run-frontend-automated-tests) for
+reproduction commands and [frontend README](frontend/README.md) for
+the frontend test layout and usage.
 
 ### Frontend Verification
 
@@ -1061,7 +1164,7 @@ The reported dashboard checks used real local AES-GCM API calls: four successful
 
 The dashboard build generated a 718.54 kB minified JavaScript chunk (218.86 kB gzip), up from 343.32 kB (110.72 kB gzip) after the layout merge. Dashboard PR #34 was squash-merged as `f88ee4f`; post-merge npm ci, Recharts 3.11.3, build (474 ms), ESLint and branch cleanup were verified, with zero vulnerabilities reported by npm audit. The post-merge dashboard bundle was 718.51 kB (218.85 kB gzip); Vite reported a chunk-size warning above 500 kB but completed successfully. Bundle analysis, lazy loading, and code splitting were subsequently completed in Step 4.10. The encryption/decryption build and ESLint were reported passing, but its exact bundle size and build duration were not supplied.
 
-The reported 30 manual encryption/decryption checks cover ASCII and Unicode round trips (including Chinese and emoji), optional AAD, two distinct nonces for repeated identical inputs, key visibility and clipboard, invalid Base64 and key lengths, and empty inputs. Boundary checks cover 65,536-byte plaintext and 4,096-byte AAD, rejecting one byte above each limit; a 65,564-byte payload decrypts successfully, while a 65,565-byte payload is rejected even though both Base64 strings have 87,420 characters. Wrong keys, wrong AAD, tampered ciphertext and tampered tags return HTTP 400 with `DECRYPTION_FAILED` and do not increase successful-operation counts. Tests also cover duplicate submissions during an active request, stale results, navigation/logout cleanup, browser storage, protected routes, and dashboard refresh on return. The reported local scenario finishes with 17 successful operations (10 encryptions, 7 decryptions), with the latest five metadata records returned by the history API. Full history UI testing is recorded in the history milestone below. Responsive checks use browser emulation; these are not automated tests, a comprehensive security audit, or cross-browser/physical-device validation. Request cancellation is implemented but dedicated cancellation and race-condition tests remain planned. Encryption/decryption PR #36 was squash-merged as `bb0a9ba`; the reported branch cleanup confirmed a clean `main` synchronized with `origin/main`. Post-merge build and lint output was not supplied separately.
+The reported 30 manual encryption/decryption checks cover ASCII and Unicode round trips (including Chinese and emoji), optional AAD, two distinct nonces for repeated identical inputs, key visibility and clipboard, invalid Base64 and key lengths, and empty inputs. Boundary checks cover 65,536-byte plaintext and 4,096-byte AAD, rejecting one byte above each limit; a 65,564-byte payload decrypts successfully, while a 65,565-byte payload is rejected even though both Base64 strings have 87,420 characters. Wrong keys, wrong AAD, tampered ciphertext and tampered tags return HTTP 400 with `DECRYPTION_FAILED` and do not increase successful-operation counts. Tests also cover duplicate submissions during an active request, stale results, navigation/logout cleanup, browser storage, protected routes, and dashboard refresh on return. The reported local scenario finishes with 17 successful operations (10 encryptions, 7 decryptions), with the latest five metadata records returned by the history API. Full history UI testing is recorded in the history milestone below. Responsive checks use browser emulation; these are not automated tests, a comprehensive security audit, or cross-browser/physical-device validation. Request cancellation is implemented; Step 5.3 verifies dashboard/history abort signals on unmount, while dedicated crypto cancellation and broader race-condition tests remain planned. Encryption/decryption PR #36 was squash-merged as `bb0a9ba`; the reported branch cleanup confirmed a clean `main` synchronized with `origin/main`. Post-merge build and lint output was not supplied separately.
 
 The reported 20 manual history checks used the existing local backend. The primary test account had 17 successful operations (10 encryptions, 7 decryptions). With size 5, the four pages contain 5, 5, 5 and 2 records; size 10 yields 10 and 7; sizes 20, 50 and 100 each yield one page. Checks covered numbered and directional navigation, disabled boundary buttons, page-size reset, refresh preserving pagination, and no redundant statistics requests on page changes. API responses, metadata ordering, local timestamps, dashboard navigation and omission of sensitive fields were checked.
 
@@ -1141,9 +1244,9 @@ default 500 kB warning was absent.
 
 The 251 backend tests were unchanged during frontend-only development and
 were rerun successfully during Step 5.1 with JaCoCo enabled. Step 5.2
-adds 85 frontend utility unit tests; component integration and browser
-end-to-end tests remain planned. Build and lint checks are not substitutes
-for these tests.
+added 85 frontend utility unit tests; Step 5.3 adds 107 component and
+integration tests. Browser end-to-end tests remain planned. Build and lint
+checks are not substitutes for automated tests.
 
 ## Performance Benchmarking
 
@@ -1265,7 +1368,11 @@ for reproduction commands.
 | Frontend Toolchain | Node.js 26.15.0, npm 11.21.3 |
 | Frontend Linting | ESLint 10.17.0 |
 | Frontend Unit Testing | Vitest 5.1.2 |
-| Frontend Utility Coverage | @vitest/coverage-v8 5.1.2 |
+| Frontend Code Coverage | @vitest/coverage-v8 5.1.2 |
+| Frontend Component Testing | @testing-library/react 16.3.3, @testing-library/dom 10.4.2 |
+| Frontend Interaction / DOM Assertions | @testing-library/user-event 14.6.15, @testing-library/jest-dom 8.0.0 |
+| Frontend DOM Environment | jsdom 31.3.0 |
+| Frontend HTTP Mocking | MSW 3.0.11 |
 | Frontend Routing | React Router 8.5.4 |
 | UI Styling | Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5 |
 | Icons | Lucide React 1.91.0 |
@@ -1329,7 +1436,9 @@ cryptoflow/
 │   │   │   └── user.ts
 │   │   ├── components/
 │   │   │   ├── AuthForm.tsx
+│   │   │   ├── AuthIntegration.test.tsx
 │   │   │   ├── BackendStatus.tsx
+│   │   │   ├── BackendStatus.test.tsx
 │   │   │   ├── Breadcrumbs.tsx
 │   │   │   ├── PageLoading.tsx
 │   │   │   ├── PagePlaceholder.tsx
@@ -1338,7 +1447,8 @@ cryptoflow/
 │   │   │   ├── benchmarks/
 │   │   │   │   └── ComparisonChart.tsx
 │   │   │   ├── crypto/
-│   │   │   │   └── CryptoForm.tsx
+│   │   │   │   ├── CryptoForm.tsx
+│   │   │   │   └── CryptoForm.test.tsx
 │   │   │   ├── dashboard/
 │   │   │   │   ├── StatCard.tsx
 │   │   │   │   ├── OperationDistribution.tsx
@@ -1361,14 +1471,21 @@ cryptoflow/
 │   │   │   ├── LoginPage.tsx
 │   │   │   ├── RegisterPage.tsx
 │   │   │   ├── DashboardPage.tsx
+│   │   │   ├── DashboardPage.test.tsx
 │   │   │   ├── EncryptPage.tsx
 │   │   │   ├── DecryptPage.tsx
 │   │   │   ├── HistoryPage.tsx
+│   │   │   ├── HistoryPage.test.tsx
 │   │   │   ├── BenchmarksPage.tsx
 │   │   │   └── NotFoundPage.tsx
 │   │   ├── routes/
 │   │   │   ├── AppRoutes.tsx
 │   │   │   └── ProtectedRoute.tsx
+│   │   ├── test/
+│   │   │   ├── setup.ts
+│   │   │   └── mocks/
+│   │   │       ├── handlers.ts
+│   │   │       └── server.ts
 │   │   ├── utils/
 │   │   │   ├── cryptoValidation.ts
 │   │   │   ├── cryptoValidation.test.ts
@@ -1654,8 +1771,12 @@ cryptoflow/
 - [x] Step 5.2 — Frontend unit testing with Vitest and V8 coverage
 - [x] Step 5.2 — 85/85 utility tests passed; 100% coverage of three utility modules
 - [x] Step 5.2 — Production build, ESLint and coverage artifact ignore rules verified
-- [ ] Step 5.2 — Pull request merge and post-merge verification
-- [ ] Step 5.3 — React Testing Library and MSW component integration tests
+- [x] Step 5.2 — Pull request merge (#46, `61b5575`); utility regression passed in Step 5.3
+- [x] Step 5.3 — React Testing Library and MSW component integration tests
+- [x] Step 5.3 — 107 new integration tests; 192/192 total frontend tests passed
+- [x] Step 5.3 — Expanded V8 coverage baseline; utilities remain at 100%
+- [x] Step 5.3 — Production build, ESLint and artifact ignore checks reported passing
+- [ ] Step 5.3 — Pull request merge and post-merge verification
 - [ ] Step 5.4 — Playwright browser end-to-end testing
 - [ ] Dedicated error/recovery and cancellation race-condition regression coverage
 - [ ] Step 5.5 — GitHub Actions CI pipeline and automated build/test verification
@@ -1796,11 +1917,11 @@ Open `/history` from the sidebar or the dashboard recent activity link. Verify t
 Open `/benchmarks` to view the archived matrix and AES performance results.
 This public route works even when Spring Boot and MariaDB are stopped.
 
-### Run Frontend Unit Tests
+### Run Frontend Automated Tests
 
 From the repository root, install locked frontend dependencies and run the
-utility test suite. These tests use the Node environment and do not require
-the Vite development server, Spring Boot, or MariaDB.
+utility (Node) and component integration (jsdom/MSW) test suites. Neither
+requires the Vite development server, Spring Boot, or MariaDB.
 
 Windows (PowerShell):
 
@@ -1824,9 +1945,14 @@ npm run test:coverage
 Use `npm run test:watch` (Windows: `npm.cmd run test:watch`) for interactive
 watch mode. The coverage command writes `coverage/index.html`,
 `coverage/coverage-final.json` and `coverage/lcov.info` in the frontend
-directory. These generated artifacts are not committed. The current
-scope is utility code only; see the [frontend coverage baseline](#frontend-unit-testing-and-coverage-vitest)
-and [frontend README](frontend/README.md) for details.
+directory. These generated artifacts are not committed. See the
+[expanded frontend coverage baseline](#expanded-frontend-coverage-baseline)
+and [frontend README](frontend/README.md) for scope and results.
+
+The suites can also be run individually, for example:
+```powershell
+npm.cmd test -- src/pages/HistoryPage.test.tsx
+```
 
 ### Configure Secrets and Start the Local Database
 

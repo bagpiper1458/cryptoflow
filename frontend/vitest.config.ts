@@ -1,23 +1,40 @@
 import { defineConfig } from 'vitest/config'
+import react from '@vitejs/plugin-react'
 
 export default defineConfig({
+  plugins: [
+    react(),
+  ],
+
   test: {
     environment: 'node',
 
+    environmentOptions: {
+      jsdom: {
+        url: 'http://cryptoflow.test/',
+      },
+    },
+
     include: [
-      'src/utils/**/*.test.ts',
+      'src/**/*.test.ts',
+      'src/**/*.test.tsx',
     ],
 
     coverage: {
       provider: 'v8',
 
       include: [
-        'src/utils/**/*.ts',
+        'src/**/*.{ts,tsx}',
       ],
 
       exclude: [
         '**/*.test.ts',
+        '**/*.test.tsx',
         '**/*.spec.ts',
+        '**/*.spec.tsx',
+        'src/test/**',
+        'src/types/**',
+        'src/data/**',
       ],
 
       reporter: [
