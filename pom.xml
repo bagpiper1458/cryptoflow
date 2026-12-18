@@ -27,6 +27,7 @@
 
     <properties>
         <java.version>21</java.version>
+        <jacoco.version>0.8.16</jacoco.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <start-class>io.github.bagpiper1458.cryptoflow.CryptoFlowApplication</start-class>
     </properties>
@@ -134,6 +135,35 @@
                 <artifactId>maven-surefire-plugin</artifactId>
             </plugin>
 
+            <!-- Backend code coverage: collect during tests and report at verify. -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <executions>
+                    <execution>
+                        <id>prepare-coverage-agent</id>
+                        <phase>initialize</phase>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>generate-coverage-report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                        <configuration>
+                            <formats>
+                                <format>HTML</format>
+                                <format>XML</format>
+                            </formats>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
             <!-- Package the executable Spring Boot application. -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
@@ -156,6 +186,9 @@
 
             <properties>
                 <jmh.version>1.37</jmh.version>
+
+                <!-- Keep benchmark builds separate from code coverage. -->
+                <jacoco.skip>true</jacoco.skip>
 
                 <!-- Do not repackage the Spring Boot application
                      during benchmark builds. -->

@@ -73,9 +73,9 @@ The 36 previously completed JMH benchmark configurations remain the
 reference performance results. The backend has been merged into `main`
 and post-merge verification has been reported successful.
 
-Phase 4 (Frontend Development) has completed implementation and manual
-acceptance for the initial product scope; the final optimization merge and
-post-merge verification remain pending. The React and TypeScript
+Phase 4 (Frontend Development) is complete for the initial product scope,
+including implementation, manual acceptance, and final optimization
+post-merge verification. The React and TypeScript
 application under `frontend/` now includes client-side routing, separate public
 and authenticated workspace layouts, a landing page, a not-found page, and
 a functional dashboard, AES-GCM encryption and decryption forms, and
@@ -108,8 +108,20 @@ generation, build, lint, and clean branch cleanup were confirmed. Step 4.10
 adds lazy route imports and route-level Suspense, with a 341.09 kB initial entry
 chunk (110.78 kB gzip) versus the 854.67 kB baseline (252.89 kB gzip). All 20
 final manual production-preview regression checks, production build and ESLint
-were reported successful. The final optimization PR remains pending. Automated
-frontend tests and CI/CD are planned in Phase 5.
+were reported successful. Optimization PR #42 was squash-merged as
+`a09f1db`; post-merge dependency installation, benchmark data regeneration,
+production build, ESLint, and branch cleanup were reported successful.
+
+Phase 5 (Testing Infrastructure and CI/CD) is in progress. Step 5.1
+integrates JaCoCo 0.8.16 into the normal Maven lifecycle. All 251 existing
+backend tests still pass, HTML and XML coverage reports are generated,
+and all five JMH profile compatibility checks were reported passing.
+The initial backend coverage baseline is 95.88% instructions,
+95.06% lines, 83.50% branches, 93.51% methods, and 100% classes.
+Coverage is currently informational: minimum-coverage enforcement and
+frontend automated tests and CI/CD remain planned. The Step 5.1 pull
+request and post-merge verification are pending.
+
 The application is intended for local development and testing only.
 
 ## Implemented Features
@@ -830,6 +842,73 @@ are not new formal performance measurements. Dedicated concurrency testing,
 load testing, automated browser E2E testing and security auditing remain
 future work.
 
+### Backend Code Coverage (JaCoCo)
+
+JaCoCo 0.8.16 is configured in the root `pom.xml`:
+
+- The `prepare-agent` execution at Maven's `initialize` phase attaches
+  the coverage agent to the test JVM through Surefire.
+- The `report` execution at the `verify` phase generates HTML and XML
+  reports from the execution data.
+- The normal Maven build collects coverage for the existing backend
+  unit and integration tests without changing the test count.
+- The `benchmark` profile sets `jacoco.skip=true`, keeping coverage
+  instrumentation and reporting separate from JMH execution.
+
+#### Initial coverage baseline
+
+Measured from the supplied JaCoCo XML report following a successful
+local regular build with 251 tests (0 failures, 0 errors, 0 skipped).
+Percentages below are calculated from the exact counter totals and
+rounded to two decimal places; the HTML summary can display whole
+percentages differently.
+
+| Counter | Covered | Missed | Total | Coverage |
+|---|---:|---:|---:|---:|
+| Instructions | 2,978 | 128 | 3,106 | 95.88% |
+| Lines | 769 | 40 | 809 | 95.06% |
+| Branches | 167 | 33 | 200 | 83.50% |
+| Methods | 173 | 12 | 185 | 93.51% |
+| Classes | 56 | 0 | 56 | 100.00% |
+| Complexity | 242 | 43 | 285 | 84.91% |
+
+The `crypto`, `crypto.aes`, `crypto.matrix`, `crypto.gcm`, and
+`validation` packages recorded 100% instruction and branch coverage.
+The service, security, and configuration packages contain 31 of the 33
+uncovered branches (17, 8, and 6 respectively), providing useful targets
+for future authentication, authorization, error handling, and configuration
+tests. Complexity is JaCoCo's covered/missed cyclomatic complexity counter,
+not a count of independent tests.
+
+Coverage is a measure of executed code, not a proof of correctness,
+cryptographic security, or complete API behavior. Class coverage means that
+each reported executable class was exercised, not that every method or
+branch was covered. The baseline covers instrumented backend Java code,
+not React/TypeScript, database internals, third-party dependencies, or
+the experimental performance of the application.
+
+#### Compatibility verification
+
+| Check | Reported result |
+|---|---|
+| Existing backend suite with coverage enabled | 251/251 passed |
+| HTML and XML coverage reports | Generated |
+| JMH profile compatibility | 5/5 passed |
+| Benchmark-profile clean build | Passed; existing tests retained |
+| Coverage execution data and report absent from clean benchmark build | Passed |
+| JMH runner and benchmark listing | Passed |
+| Short AES benchmark smoke run | Passed |
+
+The short benchmark smoke run validates execution only; it is not a new
+formal performance experiment. Archived benchmark results remain the
+reference dataset. Generated reports and execution data are build artifacts
+under `target/`, not source files. Coverage reporting does not yet enforce
+a minimum threshold or fail builds on coverage changes. Automated quality
+gates are planned for Step 5.6.
+
+See [Generate Backend Coverage Reports](#generate-backend-coverage-reports)
+for commands.
+
 ### Frontend Verification
 
 | Check | Reported Result |
@@ -983,12 +1062,19 @@ responsive layouts at desktop/tablet/mobile viewport sizes. The earlier
 authentication redirect check was resolved in this milestone. These are
 manual regression scenarios, not an automated test suite, load benchmark,
 security audit or comprehensive device/browser compatibility certification.
-No new JMH measurement run was conducted. The optimization PR and post-merge
-verification remain pending.
+No new formal JMH measurements were conducted during frontend optimization.
+Optimization PR #42 was squash-merged as `a09f1db`. Post-merge verification
+on `main` confirmed `npm ci` (237 packages installed, zero vulnerabilities
+reported by npm audit), regeneration of 36 configurations from 360 primary
+measurement observations, production build (513 ms Vite build), ESLint, and
+branch cleanup. The post-merge entry chunk was 341.08 kB minified / 110.77 kB
+gzip, and the largest emitted JS chunk remained 357.95 kB minified; the
+default 500 kB warning was absent.
 
-The 251 backend tests are unchanged; they were not rerun for frontend-only changes. Frontend automated unit, integration,
-and browser end-to-end tests remain planned; build and lint checks are not
-substitutes for these tests.
+The 251 backend tests were unchanged during frontend-only development and
+were rerun successfully during Step 5.1 with JaCoCo enabled. Frontend
+automated unit, integration, and browser end-to-end tests remain planned;
+build and lint checks are not substitutes for these tests.
 
 ## Performance Benchmarking
 
@@ -1128,6 +1214,7 @@ for reproduction commands.
 | Database Migration | Flyway 12.11.0 |
 | Local Database Environment | Docker, Docker Compose |
 | Testing | JUnit Jupiter, Spring Boot Test, MockMvc, Mockito, JsonPath, Testcontainers |
+| Backend Code Coverage | JaCoCo 0.8.16 |
 | Performance Benchmarking | JMH 1.37 |
 | Version Control | Git |
 | Repository Hosting | GitHub |
@@ -1136,8 +1223,8 @@ for reproduction commands.
 
 | Category | Technology |
 |---|---|
-| Frontend Testing | Vitest, React Testing Library |
-| Code Coverage | JaCoCo |
+| Frontend Testing | Vitest, React Testing Library, MSW |
+| Frontend Coverage and E2E Testing | Vitest coverage, Playwright |
 | CI/CD | GitHub Actions |
 | Application Containerization | Docker |
 | Reverse Proxy | Nginx |
@@ -1479,17 +1566,23 @@ cryptoflow/
 - [x] Final scoped cross-feature manual regression checks (20/20 passed)
 - [x] Frontend bundle analysis and route-based code splitting
 - [x] Route-level Suspense fallback and production preview verification
-- [ ] Optimization PR merge and post-merge verification
+- [x] Optimization PR merge and post-merge verification (#42)
 
 ### Phase 5 — Testing Infrastructure and CI/CD
 
 - [x] Backend unit testing with JUnit and Mockito
 - [x] MariaDB integration testing with Testcontainers
-- [ ] Frontend automated unit, integration and browser end-to-end testing
+- [x] Step 5.1 — JaCoCo backend code coverage reporting (HTML and XML)
+- [x] Step 5.1 — Establish initial coverage baseline; existing 251 tests pass
+- [x] Step 5.1 — Isolate coverage from JMH profile; 5/5 compatibility checks
+- [ ] Step 5.1 — Pull request merge and post-merge verification
+- [ ] Step 5.2 — Frontend unit testing with Vitest
+- [ ] Step 5.3 — React Testing Library and MSW component integration tests
+- [ ] Step 5.4 — Playwright browser end-to-end testing
 - [ ] Dedicated error/recovery and cancellation race-condition regression coverage
-- [ ] Code coverage reporting with JaCoCo
-- [ ] GitHub Actions CI pipeline
-- [ ] Automated build and test verification
+- [ ] Step 5.5 — GitHub Actions CI pipeline and automated build/test verification
+- [ ] Step 5.6 — Automated quality gates and targeted coverage improvements
+- [ ] Step 5.7 — Testing documentation and final verification
 - [ ] Continuous delivery pipeline
 
 ### Phase 6 — Concurrency and System Design
@@ -1716,6 +1809,41 @@ password and production JWT secret are not required for the tests. Test configur
 ```bash
 ./mvnw test
 ```
+
+### Generate Backend Coverage Reports
+
+Run from the repository root with Docker Engine available for Testcontainers.
+Stop the running Spring Boot application before a clean build, particularly
+on Windows.
+
+Windows (PowerShell):
+
+```powershell
+.\mvnw.cmd clean verify
+Start-Process (Resolve-Path target/site/jacoco/index.html).Path
+```
+
+Linux / macOS:
+
+```bash
+./mvnw clean verify
+```
+
+Open `target/site/jacoco/index.html` in a browser to inspect coverage by
+package, class, method, and source line.
+
+| Generated artifact | Purpose |
+|---|---|
+| `target/jacoco.exec` | Binary coverage execution data |
+| `target/site/jacoco/index.html` | Human-readable HTML report |
+| `target/site/jacoco/jacoco.xml` | Machine-readable XML report for future CI integration |
+
+The HTML/XML report is generated at `verify`, so `mvnw test` alone is not
+a complete report-generation command. A clean benchmark-profile build
+intentionally skips JaCoCo and removes the existing reports under
+`target/`. Back up reports outside the repository before running it if
+needed, or rerun a regular clean verify to regenerate them afterward.
+Do not commit generated coverage artifacts.
 
 ### Run the Spring Boot Application
 
@@ -2095,7 +2223,10 @@ Expected output: `Hello, CryptoFlow!`
 The regular build does not enable the benchmark profile.
 Use a clean profile build to compile and package the JMH benchmarks.
 Keep Docker Engine running during the profile build for Testcontainers tests.
-The archived performance results predate Spring Boot integration;
+This profile disables JaCoCo via `jacoco.skip=true`. A clean profile build
+removes previous coverage reports and does not generate new ones; use a
+regular clean verify to restore them. The archived performance results
+predate Spring Boot integration;
 they are not new backend performance measurements.
 
 #### Windows (PowerShell)
