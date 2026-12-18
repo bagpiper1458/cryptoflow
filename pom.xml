@@ -28,6 +28,11 @@
     <properties>
         <java.version>21</java.version>
         <jacoco.version>0.8.16</jacoco.version>
+
+        <!-- Backend coverage quality gates. -->
+        <jacoco.minimum.line.coverage>0.90</jacoco.minimum.line.coverage>
+        <jacoco.minimum.branch.coverage>0.80</jacoco.minimum.branch.coverage>
+
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <start-class>io.github.bagpiper1458.cryptoflow.CryptoFlowApplication</start-class>
     </properties>
@@ -135,25 +140,33 @@
                 <artifactId>maven-surefire-plugin</artifactId>
             </plugin>
 
-            <!-- Backend code coverage: collect during tests and report at verify. -->
+            <!-- Backend code coverage and quality gates. -->
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
                 <version>${jacoco.version}</version>
+
                 <executions>
+
+                    <!-- Attach the coverage agent before running tests. -->
                     <execution>
                         <id>prepare-coverage-agent</id>
                         <phase>initialize</phase>
+
                         <goals>
                             <goal>prepare-agent</goal>
                         </goals>
                     </execution>
+
+                    <!-- Generate HTML and XML coverage reports. -->
                     <execution>
                         <id>generate-coverage-report</id>
                         <phase>verify</phase>
+
                         <goals>
                             <goal>report</goal>
                         </goals>
+
                         <configuration>
                             <formats>
                                 <format>HTML</format>
@@ -161,6 +174,41 @@
                             </formats>
                         </configuration>
                     </execution>
+
+                    <!-- Enforce minimum backend coverage thresholds. -->
+                    <execution>
+                        <id>enforce-coverage-thresholds</id>
+                        <phase>verify</phase>
+
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+
+                        <configuration>
+                            <haltOnFailure>true</haltOnFailure>
+
+                            <rules>
+                                <rule>
+                                    <element>BUNDLE</element>
+
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>${jacoco.minimum.line.coverage}</minimum>
+                                        </limit>
+
+                                        <limit>
+                                            <counter>BRANCH</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>${jacoco.minimum.branch.coverage}</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                            </rules>
+                        </configuration>
+                    </execution>
+
                 </executions>
             </plugin>
 
