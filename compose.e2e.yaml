@@ -1,0 +1,27 @@
+name: cryptoflow-e2e
+
+services:
+  mariadb-e2e:
+    image: mariadb:11.4
+
+    environment:
+      MARIADB_DATABASE: cryptoflow_e2e
+      MARIADB_USER: cryptoflow_e2e
+      MARIADB_PASSWORD: ${E2E_MARIADB_PASSWORD:?E2E password required}
+      MARIADB_ROOT_PASSWORD: ${E2E_MARIADB_ROOT_PASSWORD:?E2E root password required}
+
+    ports:
+      - "127.0.0.1:3307:3306"
+
+    volumes:
+      - mariadb-e2e-data:/var/lib/mysql
+
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+volumes:
+  mariadb-e2e-data:
