@@ -1,0 +1,370 @@
+# CryptoFlow — Concurrency and Thread Safety
+
+## 1. Overview and objectives
+
+Phase 6.1 examined whether concurrent requests can mix user identities,
+corrupt cryptographic results, lose successful writes or expose uncommitted
+operations. The reviews and 73 tests found no defect requiring a production
+change within the scope below. The [local regression record](TESTING.md#phase-61-local-verification)
+is dated 2026-12-25 (UTC+08:00).
+
+The tests exercise selected schedules. A passing run cannot establish
+thread safety for every possible interleaving. The project kept its
+existing transaction settings and added no production locks.
+
+## 2. Verification scope
+
+| Test class | Cases | Focus |
+|---|---:|---|
+| [`UserRegistrationConcurrencyIntegrationTest`](../src/test/java/io/github/bagpiper1458/cryptoflow/controller/UserRegistrationConcurrencyIntegrationTest.java) | 5 | Registration and username uniqueness |
+| [`AesGcmCipherConcurrencyTest`](../src/test/java/io/github/bagpiper1458/cryptoflow/crypto/gcm/AesGcmCipherConcurrencyTest.java) | 6 | Application AES-GCM |
+| [`ExperimentalAes128ConcurrencyTest`](../src/test/java/io/github/bagpiper1458/cryptoflow/crypto/aes/ExperimentalAes128ConcurrencyTest.java) | 10 | Experimental block cipher |
+| [`MatrixMultiplierConcurrencyTest`](../src/test/java/io/github/bagpiper1458/cryptoflow/crypto/matrix/MatrixMultiplierConcurrencyTest.java) | 32 | Prepared matrix evaluation |
+| [`CryptoConcurrencyIntegrationTest`](../src/test/java/io/github/bagpiper1458/cryptoflow/controller/CryptoConcurrencyIntegrationTest.java) | 6 | API results and persistence |
+| [`AuthenticationConcurrencyIntegrationTest`](../src/test/java/io/github/bagpiper1458/cryptoflow/security/AuthenticationConcurrencyIntegrationTest.java) | 5 | Principal and thread isolation |
+| [`UserQueryConcurrencyIntegrationTest`](../src/test/java/io/github/bagpiper1458/cryptoflow/controller/UserQueryConcurrencyIntegrationTest.java) | 5 | Statistics and paginated history |
+| [`TransactionRollbackConcurrencyIntegrationTest`](../src/test/java/io/github/bagpiper1458/cryptoflow/controller/TransactionRollbackConcurrencyIntegrationTest.java) | 4 | Commit, rollback and recovery |
+| **Total** | **73** | **Eight classes** |
+
+The 48 core cases use Java objects directly. The other 25 cases exercise
+Spring Boot with MockMvc, the security filter chain, Spring Data JPA,
+Flyway and MariaDB 11.4 Testcontainers. Protected requests use signed
+JWTs and the application decoder. The tests coordinate selected calls
+without replacing database queries, inserts or transaction management.
+
+## 3. Cryptographic core thread-safety audit
+
+The audit traced which objects survive a call and which belong to one
+operation. Callers must keep input arrays stable while a call reads them.
+
+| Component | Shared state and ownership |
+|---|---|
+| [AesGcmCipher](../src/main/java/io/github/bagpiper1458/cryptoflow/crypto/gcm/AesGcmCipher.java) | The application shares one `SecureRandom` per wrapper. Each invocation obtains and initializes its own JCA `Cipher`, processes the request and calls `doFinal`. Nonce and payload buffers belong to that operation. |
+| `ExperimentalAes128`, `AesState` | Each block operation creates a mutable state object. Concurrent calls reuse the cipher instance without sharing that state. |
+| `AesKeySchedule`, `AesSBox`, `MixColumns` | The schedule owns its expanded array and returns copies of round keys. Lookup tables remain private. MixColumns reuses prepared forward and inverse matrices. |
+| `GaloisField`, `MatrixValidation` | Arithmetic and validation use call arguments and local values. |
+| `MatrixMultiplier`, `PreparedMatrix` | The naive implementation copies coefficients. The dynamic implementation builds a private tree and allocates scratch space per evaluation. Both return separate result arrays. |
+
+The REST APIs use JCA AES-128-GCM. Experimental AES-128 and the matrix
+strategies serve algorithm tests and benchmarks. The reuse findings
+apply to the two implementations reviewed here. A future implementation
+of either matrix interface needs its own ownership review.
+
+## 4. Backend shared-state audit
+
+Spring singleton scope makes reuse possible. The audit checked whether
+the controllers, services and authentication components retained mutable
+request data across calls. They keep dependencies while request builders,
+decoded inputs, identities and newly created entities belong to individual
+calls. Spring Security resolves the authenticated principal for each
+protected request. Controllers derive ownership from that principal.
+
+[CryptoService](../src/main/java/io/github/bagpiper1458/cryptoflow/service/CryptoService.java) records an operation
+only after successful encryption or decryption. On the normal request
+path, the repository's `save()` transaction owns the write. The controller
+builds its successful response after the service returns. A database commit
+and HTTP delivery remain separate events. Retrying a request can create
+another record.
+
+[UserQueryService](../src/main/java/io/github/bagpiper1458/cryptoflow/service/UserQueryService.java) uses
+`@Transactional(readOnly = true)`. Each statistics or history call has
+its own read transaction. The read-only flag alone does not determine
+isolation. The snapshot tests measure it on the reader's connection.
+
+## 5. Concurrent registration and database uniqueness
+
+[AuthService](../src/main/java/io/github/bagpiper1458/cryptoflow/service/AuthService.java) normalizes usernames
+with `Locale.ROOT`. An existence check can reject an existing account
+early. The [database unique constraint](../src/main/resources/db/migration/V2__create_users.sql)
+decides the outcome when two checks both report absence.
+
+A test-only repository interceptor waits after each real negative check
+for the target username. A two-party barrier lets both requests proceed
+only once both checks have returned.
+
+```text
+Request A    exists = false ──┐             ┌── saveAndFlush
+                              ├── barrier ──┤
+Request B    exists = false ──┘             └── saveAndFlush
+```
+
+Both insert attempts reached the repository. One committed and returned
+201. The other produced MariaDB error 1062, surfaced through
+`DataIntegrityViolationException`. After the failed `saveAndFlush`
+transaction rolled back, the service checked the username again.
+Finding the committed account led to HTTP 409 with
+`USERNAME_ALREADY_EXISTS`. If that check finds no match, the service
+rethrows the original exception.
+
+Either request can win. The suite also covers
+four-way duplicates, case variants, distinct accounts and verification
+of the winning credentials. A JVM lock would only coordinate callers
+in one process. The database already enforces uniqueness.
+
+## 6. Cryptographic core concurrency tests
+
+- **AES-GCM (6).** Eight workers share a cipher wrapper. Round trips,
+  different inputs, mixed encryption and decryption, authentication
+  failures and shared read-only inputs are checked against independent
+  JCA operations where applicable. The nonce check observed 128 distinct
+  samples under one key (8 workers × 16 iterations). Sampling cannot
+  guarantee future uniqueness.
+- **Experimental AES-128 (10).** Five cases run with each multiplier.
+  Workers share one cipher per case. Independent JCA
+  `AES/ECB/NoPadding` results are prepared before dispatch solely as a
+  single-block reference. The encryption, decryption and mixed cases
+  each assign 16 blocks per worker. Two other cases check shared inputs
+  and returned-array independence.
+- **Matrices (32).** Two cases cover two strategies, Toeplitz and circulant
+  matrices, and sizes 1, 4, 16 and 64. A separate polynomial multiplication
+  reference supplies expected values. Workers prepare different matrices or
+  share one prepared matrix. Each reuse worker runs eight rounds with
+  its own vector and a shared vector, then retains one more shared-vector
+  result. Changing coefficients after preparation and mutating one result
+  after execution must leave other results intact.
+
+These checks support reusing immutable data while keeping mutable work
+buffers local. Serializing all calls would restrict independent work
+without addressing a demonstrated shared-state defect.
+
+## 7. Concurrent API persistence
+
+Each pair below gives the expected new ENCRYPT and DECRYPT rows for
+one user. Decryption fixtures use the cipher directly, so creating a
+payload adds no history entry.
+
+| Case | New rows per user (ENCRYPT / DECRYPT) | Additional check |
+|---|---|---|
+| Encryption | 16 / 0 | Decrypt each returned payload |
+| Decryption | 0 / 16 | Match each original input |
+| Mixed operations | 9 / 7 | Preserve the requested operation type |
+| Three users | 6 / 1, 2 / 6, 3 / 2 | Check each owner's records |
+| Mixed outcomes | 5 / 4 | Seven rejected requests add no rows |
+| Record integrity | 9 / 3, 2 / 8, 6 / 4 | Preserve an existing DECRYPT row |
+
+A request-local observer captures generated IDs from the real repository
+return value. The tests match each successful request to one row, then
+compare the database change with the expected IDs, owners, operation types
+and timestamps. Rejected requests must add no rows. The tests check results
+against the submitted inputs without assuming contiguous IDs or completion
+order.
+
+## 8. Authentication isolation and thread reuse
+
+Four concurrent logins exercise BCrypt and JWT generation. The tests
+decode the signed responses, check identity claims and call
+`GET /api/v1/users/me`. A second case uses histories with 4/1, 1/3 and
+2/1 encryptions/decryptions to check profile, history and statistics
+ownership. Login-issued tokens also drive nine concurrent operations
+across three users (3/1, 1/2 and 2/0).
+
+Each of four workers executes this synchronous sequence on one thread.
+
+```text
+valid A (200) → missing (401) → valid B (200) → invalid (401) → valid A (200)
+```
+
+The test checks `SecurityContextHolder` immediately after each request
+without clearing authentication first. The mixed batch starts a valid
+login, a wrong password, a valid protected request and an unauthenticated
+request together. Across 12 requests, four succeed and eight return 401
+with `INVALID_CREDENTIALS` or `UNAUTHORIZED`. The expired token is ten
+minutes past expiry, beyond the default 60-second clock skew. The
+tampering case changes the decoded signature bytes.
+Unauthorized crypto calls must leave the operation history unchanged.
+
+## 9. Transaction isolation and snapshot consistency
+
+The mixed read/write cases pair one reader with one writer per user.
+Three pairs synchronize at repository entry for each round. The reader
+can observe the state before or after that round's write. The tests
+compare the response against the possible states for that user, then
+verify exact counts and complete histories after all writes finish.
+The three users start with 8/1, 1/9 and 4/4 encryptions/decryptions
+and finish with 11/2, 2/12 and 6/5, respectively (27 rows growing to 38).
+
+Two additional tests control the commit point. The reader checks the
+active Spring transaction, its Hibernate session, JDBC isolation and
+`@@SESSION.transaction_isolation` on the same connection. Both tests
+observed **REPEATABLE READ**. The tests also recognize READ COMMITTED
+and adjust the expected second read accordingly. They never change the
+isolation level. The writer uses a separate connection and a new
+`TransactionTemplate` transaction to commit two rows together.
+The reader proceeds only after `afterCommit()` and a successful return
+from the template. Exceptional completion fails the test.
+
+### Statistics
+
+The service counts ENCRYPT first, then DECRYPT, and adds the results.
+Correct arithmetic alone cannot establish that both counts saw the same
+snapshot. A repository interceptor pauses the reader after the first count.
+
+```text
+Reader   ENCRYPT = 4 ─────────────── wait ─────────────── DECRYPT = 2 → total 6
+Writer                insert one of each type → commit
+New read                                                               total 8
+```
+
+The next request saw five encryptions and three decryptions.
+
+### History content and count
+
+Spring Data can infer the total from a partial first page or a nonempty
+partial later page. The test starts with 12 rows and requests page 0
+with size 5. A full page exercises the count path. Both queries occur
+inside one repository method, so observing only its return cannot locate
+the commit between them.
+
+A test-scoped Hibernate `StatementInspector` identifies target SQL and
+returns it unchanged. A `SessionEventListener` correlates each classification
+with JDBC execution start and end events on the selected reader session.
+The callbacks check the bound transaction resource without issuing SQL.
+The count waits before preparation until the independent writer commits.
+
+```text
+content start → content end → writer committed → count start → count end
+    5 original rows           +2 rows                          total 12
+```
+
+The returned page matched the original five rows. A fresh traversal found
+all 14 records. Both experiments agree with InnoDB consistent reads under
+REPEATABLE READ. A different isolation level can change what a later
+statement sees. The service does not promise a shared snapshot across
+requests. These results gave no reason to override the isolation level.
+
+## 10. History ordering and pagination drift
+
+The [repository](../src/main/java/io/github/bagpiper1458/cryptoflow/repository/CryptoOperationRepository.java)
+orders each user's operations by `createdAt DESC, id DESC`. Seven fixtures
+share one timestamp to exercise the ID tie-breaker. With no writes, a
+page size of three yields all seven IDs exactly once.
+
+The example uses ranks to show the observed shift. Actual IDs can have gaps.
+
+| Request or action | Relative IDs |
+|---|---|
+| Read page 0 | 7, 6, 5 |
+| Insert a newer row | 8 |
+| Read page 1 at offset 3 | 5, 4, 3 |
+
+The shared boundary row follows from offset pagination across independent
+requests. Each response still contains unique IDs. Once writes stop, a
+new traversal must return all eight records in order, with the correct
+owner, operation type, UTC timestamp and page metadata.
+
+## 11. Transaction rollback isolation
+
+The rollback suite locates the transaction interceptor on the live
+repository proxy and checks the transaction attributes for `save()`.
+In the observed chain, the transaction advice was at index 2. The test
+inserted its advice immediately inside it at index 3, before repository
+dispatch. An outer observer could see a return after commit, too late
+to trigger rollback.
+
+1. Check the new writable transaction and joined Hibernate session before
+   and after the real save. Read the generated row by ID on the same
+   JDBC connection, checking the connection ID, active database transaction,
+   owner and type. No extra flush was required on the API path.
+2. For a selected request, throw the test's own persistence exception
+   before commit. Verify that MockMvc resolved that exact instance and
+   returned HTTP 500 with `CRYPTO_OPERATION_FAILED` and `Cache-Control: no-store`.
+3. Require one `afterCompletion(STATUS_ROLLED_BACK)` and no `afterCommit()`.
+   Verify in a fresh transaction that the generated ID is absent and the
+   baseline is unchanged. Successful writes must report `STATUS_COMMITTED`
+   and one commit callback each.
+
+In the overlapping cases the failing writer holds its transaction open
+while independent connections perform the checks below.
+
+```text
+Writer    verify INSERT ───────── wait ───────── inject failure → rollback
+Peers                    commit and read rows
+Verifier                                                        fresh read
+```
+
+| Case | Evidence |
+|---|---|
+| Single rollback | The original two rows survived. The new ID was absent. |
+| Same user | Three independent requests committed while the failed write was open. A fresh transaction saw six rows both before and after rollback. |
+| Visibility | Readers started after the verified insert. Two statistics counts and one history call per user excluded the pending row. The second user's successful write remained visible. |
+| Thread reuse | After rollback the same worker encrypted for another user and decrypted for the original user. Both identities and final records matched. |
+
+The recovery checks examine transaction activity, synchronization, bound
+JPA and JDBC resources and authentication without manually clearing them.
+The test restores every original advisor by identity and position in a
+`finally` block.
+
+## 12. Combined regression results
+
+The Step 6.1.6.4 combined run passed 73/73 in one Maven invocation.
+Step 6.1.7 then ran all 324 backend cases in each of the benchmark and
+standard builds. The standard run included all eight classes above and
+passed both JaCoCo gates. The reports showed no unexpected skips, worker
+timeouts, residual advice affecting other tests or fixture contamination.
+These observations apply to the executed suite order and Spring contexts.
+
+See the [dated results](TESTING.md#phase-61-local-verification) and
+[coverage counters](TESTING.md#phase-61-jacoco-results) for the full
+breakdown and the distinction between local runs and project inventory.
+
+## 13. Test execution and reproducibility
+
+Use JDK 21, the Maven Wrapper and Docker Engine. The
+[focused and combined commands](TESTING.md#focused-and-combined-concurrency-runs)
+run from the repository root. Each test manages its own fixed worker pool.
+No suite enables global JUnit parallel execution or uses sleeps to order calls.
+
+| Suite | Pool size | Coordination and wait limit | Execution timeout | Termination wait |
+|---|---:|---|---|---:|
+| Registration | 2 or 4 | Start barrier and optional two-party absence barrier, 30 s | 30 s per future | 30 s |
+| Three crypto core classes | 8 | Eight-party start barrier, 10 s | 20 s per batch | 10 s |
+| Crypto API | 8 | First eight requests, 10 s | 30 s per batch | 15 s |
+| Authentication | 4 | First four requests, 10 s | 30 s per batch | 15 s |
+| Statistics and history | 6 | Two-party barriers or future signals, 10 s | 30 s per batch | 15 s |
+| Transaction rollback | 4 | Future signals, 10 s | 30 s per batch | 15 s |
+
+The API suite caps the pool at the smaller of eight and the batch size.
+The query suite uses six tasks for the paired workloads and two for each
+snapshot test. The pagination drift check issues sequential requests.
+The rollback suite submits one task for each single-thread scenario,
+four for the same-user case and three for the visibility case.
+
+`CyclicBarrier` synchronizes participants that can run together. A partial
+final group never has to fill a barrier. The snapshot and rollback tests
+use `CompletableFuture` for one-time signals, which can also propagate an
+exception to a waiting peer. The registration suite bounds each
+`Future.get` separately. The other seven use timed `invokeAll` with one
+shared deadline and check every returned future. The timeouts bound waits
+and do not set performance targets.
+
+## 14. Security and database safety
+
+- Use the [MariaDB test configuration](../src/test/java/io/github/bagpiper1458/cryptoflow/config/MariaDbTestConfiguration.java).
+  Each integration suite checks `SELECT DATABASE()` against `cryptoflow_test`
+  before setup and cleanup. Never point these tests at a development database.
+- Commit fixtures before workers start. Keep requests outside any shared
+  test transaction. Shut down the executor and confirm termination before
+  deleting fixtures.
+- Registration cleanup targets a unique username prefix. Other integration
+  suites delete dependent operations for tracked user IDs before those
+  users. Test-only interceptors and active thread-local state are removed
+  in `finally` blocks.
+- Use generated test inputs and independent request builders. MockMvc
+  printing is disabled. Keep authentication and cryptographic material
+  out of diagnostics, documentation and operation history.
+
+## 15. Known limitations and future work
+
+- MockMvc exercises the filter chain and controllers in process. Real
+  network traffic and servlet-container scheduling need separate tests.
+- Bounded workloads leave long-duration stress, resource exhaustion and
+  multi-instance deployments unverified.
+- Injecting a persistence exception does not simulate a database outage,
+  storage failure or ambiguous commit after a connection loss.
+- Offset pagination can shift between requests. Clients that need a
+  complete traversal should account for concurrent changes.
+- Repository advisor order and Hibernate SQL generation can change with
+  framework upgrades. Recheck the observation points when upgrading.
+- [JMH smoke runs](TESTING.md#jmh-compatibility) check execution compatibility.
+  The [archived study](../benchmarks/BENCHMARKS.md) remains the performance
+  reference.

@@ -634,7 +634,7 @@ synthetic users/operations also go through the real backend.
 | `responsive.spec.ts` | 8 | Public routes at 390/768/1440 CSS pixels, mobile dashboard and crypto, cards/table, overflow and navigation/session preservation |
 | **Total (7 files)** | **75** | **Reported passing** |
 
-| Automated suite | Tests passing in final reported regression |
+| Automated suite | Tests passing in the Phase 5 regression |
 |---|---:|
 | Backend JUnit / Spring Boot / Testcontainers | 251 |
 | Frontend Vitest utility unit tests | 85 |
@@ -740,7 +740,7 @@ Step 5.5 defines the `CryptoFlow CI` workflow in
 ```text
 Push to main / Pull request to main / Manual dispatch
     |
-    +-- Backend Tests (251)
+    +-- Backend Tests (Maven test discovery)
     |     Maven clean verify -> JUnit / Testcontainers -> JaCoCo report/check
     |     -> verify nonempty coverage files
     |
@@ -837,8 +837,8 @@ logs were available, and E2E cleanup succeeded. Removing the probe
 and pushing the fix restored all three jobs and the 75-test E2E
 baseline. The temporary failure test is not part of the final suite.
 
-The CI workflow verifies the existing 518 automated tests; it does
-not add those counts again to the local test totals. JaCoCo and V8
+The Phase 5 CI run covered 518 tests across three jobs. Running the same
+tests in CI does not increase the project inventory. JaCoCo and V8
 reports are generated independently; the previously documented
 local coverage baselines are not claimed as new Linux CI coverage
 measurements. E2E tests do not contribute to Vitest coverage.
@@ -940,7 +940,7 @@ for the complete protection policy and backend verification.
 | Final recovery | PR #54 squash-merged as `6a75919`; official thresholds pass in final local regression |
 
 These probes modify only feature-branch coverage settings, not the
-application or functional tests. The regression baseline is 518 tests
+application or functional tests. The Phase 5 regression covered 518 tests
 across three separate suites. PR #54 was squash-merged as `6a75919`;
 feature-branch cleanup and main synchronization were confirmed.
 
@@ -1109,8 +1109,12 @@ default 500 kB warning was absent.
 
 ### Testing scope
 
-See [Comprehensive Testing and Verification](../docs/TESTING.md) for the
-final regression record, reproducible commands and CI sign-off checklist.
+The [Phase 6.1 local regression](../docs/TESTING.md#phase-61-local-verification)
+on 2026-12-25 passed 324 backend tests, including [73 concurrency cases](../docs/CONCURRENCY.md).
+The **591-test project inventory** includes the previously verified 192 Vitest
+and 75 Playwright cases. Step 6.1.7 did not rerun those two suites.
+
+#### Phase 5 verification history
 
 Step 5.1 introduced JaCoCo backend coverage reporting in the root Maven
 project (PR #44, `0737d2c`). All 251 existing backend tests still passed,
@@ -1136,12 +1140,14 @@ Vitest tests in eight files (4.17 s), global V8 coverage of 75.35%
 statements, 76.98% branches, 62.84% functions and 75.53% lines, and
 successful TypeScript/Vite build (485 ms) and ESLint. The 75-test
 Chromium E2E regression was reported passing. Together with 251
-passing backend tests, the automated regression baseline is 518 tests
+passing backend tests, the Phase 5 regression baseline was 518 tests
 across three suites. The [Testing and Verification Guide](../docs/TESTING.md)
 documents the reproduction workflow, coverage results, CI gates and
 known limitations. Earlier JMH compatibility was verified; the final
-smoke transcript was not supplied. Final documentation PR CI and merge
-remain pending. Deployment/CD remains planned.
+smoke transcript was not supplied at the Phase 5 documentation handoff,
+when PR verification and merge were still pending. See the
+[Phase 6.1 JMH checks](../docs/TESTING.md#jmh-compatibility) for the later
+local results. Deployment/CD remains planned.
 See the [backend coverage baseline](../README.md#backend-code-coverage-jacoco)
 for backend results and report-generation instructions.
 
