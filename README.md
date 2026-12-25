@@ -50,6 +50,14 @@ The project focuses on:
 
 Under active development.
 
+**Phase 6.1 local verification (2026-12-25, UTC+08:00).** The backend
+passed **324/324 tests**, including **73 concurrency tests** in eight
+classes. The audits and bounded tests found no concurrency defect requiring
+a production change. The [concurrency guide](docs/CONCURRENCY.md) explains
+the tested interleavings and their limits. These results cover local
+implementation and verification only. PR checks and merge are separate
+milestones.
+
 The core cryptographic modules and performance benchmarks
 have been implemented and evaluated:
 
@@ -65,13 +73,13 @@ Phase 3 (Backend Engineering) is complete for the initial product scope.
 The eight REST endpoints, Spring Security, BCrypt password hashing,
 JWT authentication, user-owned operation metadata, personal queries,
 and interactive OpenAPI 3.1 documentation are implemented.
-The current backend baseline is **251 passing automated tests** (zero failures,
-errors, or skipped tests), including real MariaDB integration tests,
+The Phase 3 backend baseline was **251 passing automated tests** (zero
+failures, errors, or skipped tests), including real MariaDB integration tests,
 security tests, and OpenAPI contract checks. Swagger UI manual acceptance
 and post-security JMH smoke checks have been reported successful.
 The 36 previously completed JMH benchmark configurations remain the
-reference performance results. The backend has been merged into `main`
-and post-merge verification has been reported successful.
+reference performance results. The Phase 3 backend was merged into `main`
+and post-merge verification was reported successful.
 
 Phase 4 (Frontend Development) is complete for the initial product scope,
 including implementation, manual acceptance, and final optimization
@@ -112,9 +120,9 @@ were reported successful. Optimization PR #42 was squash-merged as
 `a09f1db`; post-merge dependency installation, benchmark data regeneration,
 production build, ESLint, and branch cleanup were reported successful.
 
-Phase 5 (Testing Infrastructure and CI/CD) is in progress. Step 5.1
-integrates JaCoCo 0.8.16 into the normal Maven lifecycle. All 251 existing
-backend tests still pass, HTML and XML coverage reports are generated,
+Phase 5 established the testing infrastructure and CI pipeline. Step 5.1
+integrated JaCoCo 0.8.16 into the normal Maven lifecycle. All 251 existing
+backend tests passed, HTML and XML coverage reports were generated,
 and all five JMH profile compatibility checks were reported passing.
 The initial backend coverage baseline is 95.88% instructions,
 95.06% lines, 83.50% branches, 93.51% methods, and 100% classes.
@@ -172,20 +180,19 @@ checks. A classic branch protection rule targeting main was created;
 separate deliberate backend and frontend threshold failures each
 blocked PR merging. Step 5.6 was squash-merged as PR #54 (`6a75919`);
 branch cleanup and synchronization with `origin/main` were confirmed.
-Step 5.7 consolidates the testing documentation and final regression
+Step 5.7 consolidated the testing documentation and final regression
 baseline. On 2026-12-19, Maven verified all 251 backend tests (zero
 failures/errors/skips), JaCoCo gates passed, and 192 Vitest tests passed
 in eight files. Production build and ESLint passed; 75 Chromium E2E
 tests were also reported passing, for 518 tests across three independent
-suites. JaCoCo reports 95.88% instructions, 83.50% branches and 95.06%
-lines; V8 reports 75.35% statements, 76.98% branches, 62.84% functions
-and 75.53% lines. Earlier JMH compatibility passed; the final smoke
-transcript was not supplied. See [Testing and Verification Guide](docs/TESTING.md)
-for commands, scope, limitations and final sign-off checks. The final
-documentation PR CI and merge are pending.
+suites. JaCoCo reported 95.88% instructions, 83.50% branches and 95.06%
+lines. V8 reported 75.35% statements, 76.98% branches, 62.84% functions
+and 75.53% lines. The Phase 5 record did not include a final JMH smoke
+transcript. The [testing guide](docs/TESTING.md) preserves that record
+and documents the subsequent Phase 6.1 compatibility checks.
 
-Deployment/CD and broader security, concurrency and cross-browser
-testing remain planned.
+Deployment/CD, broader security reviews, sustained load testing and
+cross-browser testing remain planned.
 
 The application is intended for local development and testing only.
 
@@ -601,8 +608,9 @@ Responses --> Jackson JSON serialization / HTTP response
 ```
 
 The cryptographic service delegates to the framework-independent JCA core.
-Each operation creates its own Cipher; the service does not retain request-specific
-keys or data. The singleton design is not a substitute for concurrency testing.
+Each operation creates its own `Cipher`. The service does not retain
+request-specific keys or data. [Concurrent API tests](docs/CONCURRENCY.md#7-concurrent-api-persistence)
+exercise the shared service with independent authenticated requests.
 The experimental AES-128 implementation is not used by the REST APIs.
 
 Protected requests are authenticated before reaching the controller. JWTs
@@ -797,9 +805,10 @@ page requests. No account deletion or retention API is implemented.
 The project emphasizes correctness, reproducibility,
 and regression testing through automated verification.
 
-For the consolidated Phase 5 regression record, local reproduction
-instructions, report locations, quality gates, and known limitations, see
-[docs/TESTING.md](docs/TESTING.md).
+See the [testing guide](docs/TESTING.md) for the Phase 5 record, the
+[Phase 6.1 local baseline](docs/TESTING.md#phase-61-local-verification),
+commands and quality gates. The [concurrency guide](docs/CONCURRENCY.md)
+describes the eight suites, transaction boundaries and evidence for isolation.
 
 ### Testing Strategies
 
@@ -813,6 +822,7 @@ instructions, report locations, quality gates, and known limitations, see
 - Immutability and defensive copying verification.
 - Reusability and result independence verification.
 - Regression testing.
+- Bounded concurrent calls and controlled transaction interleavings.
 - Spring Boot application-context and MockMvc integration testing.
 - Web MVC slice testing with Mockito and interaction verification.
 - API error mapping, binary round trips, and boundary validation.
@@ -873,10 +883,21 @@ instructions, report locations, quality gates, and known limitations, see
 | Security Integration Tests | 16 |
 | Crypto Operation Ownership Tests | 6 |
 | User Query Integration Tests | 11 |
-| **Total** | **251** |
+| User Registration Concurrency Integration Tests | 5 |
+| AES-GCM Concurrency Tests | 6 |
+| Experimental AES-128 Concurrency Tests | 10 |
+| Matrix Multiplier Concurrency Tests | 32 |
+| Crypto API Concurrency Integration Tests | 6 |
+| Authentication Concurrency Integration Tests | 5 |
+| User Query Concurrency Integration Tests | 5 |
+| Transaction Rollback Concurrency Integration Tests | 4 |
+| **Total** | **324** |
 
-All 251 backend automated tests pass in the reported local test run
-(0 failures, 0 errors, 0 skipped).
+On 2026-12-25, the standard Maven build ran 324 tests in 34 suites with
+zero failures, errors or skips. This includes all 73 concurrency cases.
+The **591-test project inventory** combines those 324 backend tests with
+192 Vitest and 75 Playwright tests verified in Phase 5. Step 6.1.7 did
+not rerun either frontend suite.
 
 Additional verification includes:
 
@@ -912,11 +933,10 @@ The test database is named `cryptoflow_test`; destructive test cleanup checks
 that name. The development Compose database is not used by the tests.
 Manual local checks confirmed JWT-protected requests, preservation of six
 legacy anonymous records during migration, correct ownership of new records,
-and Swagger login/authorize/crypto/dashboard flows. JMH smoke regression
-checks after Spring Security integration were reported successful; these
-are not new formal performance measurements. Dedicated concurrency testing,
-load testing and security auditing remain future work. Step 5.4 adds a
-separate real-browser E2E suite.
+and Swagger login/authorize/crypto/dashboard flows. Phase 6.1 exercised
+shared cryptographic components, registration races, authenticated
+persistence, thread reuse, read snapshots and rollback. Sustained load
+testing and broader security auditing remain future work.
 
 ### Backend Code Coverage (JaCoCo)
 
@@ -931,9 +951,21 @@ JaCoCo 0.8.16 is configured in the root `pom.xml`:
 - The `benchmark` profile sets `jacoco.skip=true`, keeping coverage
   instrumentation and reporting separate from JMH execution.
 
+#### Phase 6.1 local coverage and benchmark compatibility
+
+On 2026-12-25, **95.43% line coverage** and **84.00% branch coverage**
+exceeded the 90% and 80% JaCoCo gates. Coverage was 96.20% for
+instructions, 84.91% for complexity, 93.51% for methods and 100.00% for
+classes. See the [coverage counters](docs/TESTING.md#phase-61-jacoco-results).
+
+The benchmark profile also passed 324/324 tests. JMH listed all five
+methods and completed 12 short configurations (six matrix and six AES).
+These checks establish runner compatibility. The
+[archived benchmark results](benchmarks/BENCHMARKS.md) remain the performance reference.
+
 #### Initial coverage baseline
 
-Measured from the supplied JaCoCo XML report following a successful
+Measured from the supplied Phase 5 JaCoCo XML report following a successful
 local regular build with 251 tests (0 failures, 0 errors, 0 skipped).
 Percentages below are calculated from the exact counter totals and
 rounded to two decimal places; the HTML summary can display whole
@@ -964,6 +996,8 @@ not React/TypeScript, database internals, third-party dependencies, or
 the experimental performance of the application.
 
 #### Compatibility verification
+
+The following table records the original Phase 5 checks.
 
 | Check | Reported result |
 |---|---|
@@ -1158,7 +1192,7 @@ synthetic users/operations also go through the real backend.
 | `responsive.spec.ts` | 8 | Public routes at 390/768/1440 CSS pixels, mobile dashboard and crypto, cards/table, overflow and navigation/session preservation |
 | **Total (7 files)** | **75** | **Reported passing** |
 
-| Automated suite | Tests passing in final reported regression |
+| Automated suite | Tests passing in the Phase 5 regression |
 |---|---:|
 | Backend JUnit / Spring Boot / Testcontainers | 251 |
 | Frontend Vitest utility unit tests | 85 |
@@ -1239,7 +1273,7 @@ Step 5.5 defines the `CryptoFlow CI` workflow in
 ```text
 Push to main / Pull request to main / Manual dispatch
     |
-    +-- Backend Tests (251)
+    +-- Backend Tests (Maven test discovery)
     |     Maven clean verify -> JUnit / Testcontainers -> JaCoCo report/check
     |     -> verify nonempty coverage files
     |
@@ -1336,8 +1370,8 @@ logs were available, and E2E cleanup succeeded. Removing the probe
 and pushing the fix restored all three jobs and the 75-test E2E
 baseline. The temporary failure test is not part of the final suite.
 
-The CI workflow verifies the existing 518 automated tests; it does
-not add those counts again to the local test totals. JaCoCo and V8
+The Phase 5 CI run covered 518 tests across three jobs. Running the same
+tests in CI does not increase the project inventory. JaCoCo and V8
 reports are generated independently; the previously documented
 local coverage baselines are not claimed as new Linux CI coverage
 measurements. E2E tests do not contribute to Vitest coverage.
@@ -1359,7 +1393,7 @@ tests (518 automated tests across three suites).
 
 #### Coverage thresholds
 
-| Scope | Metric | Prior measured baseline | Minimum |
+| Scope | Metric | Phase 5 measured baseline | Minimum |
 |---|---|---:|---:|
 | Backend (JaCoCo) | Line coverage | 95.06% | 90% |
 | Backend (JaCoCo) | Branch coverage | 83.50% | 80% |
@@ -1679,8 +1713,8 @@ The 251 backend tests were unchanged during frontend-only development and
 were rerun successfully during Step 5.1 with JaCoCo enabled. Step 5.2
 added 85 frontend utility unit tests; Step 5.3 adds 107 component and
 integration tests. Step 5.4 added 75 Playwright tests and reconfirmed the
-251 backend and 192 Vitest tests. Step 5.5 automates all three suites in
-GitHub Actions (518 tests in total across separate jobs). Build and lint
+251 backend and 192 Vitest tests. Step 5.5 automated all three suites in
+GitHub Actions (518 tests at that point across separate jobs). Build and lint
 checks are not substitutes for automated tests.
 
 ## Performance Benchmarking
@@ -1855,6 +1889,9 @@ cryptoflow/
 ├── .github/
 │   └── workflows/
 │       └── ci.yml
+├── docs/
+│   ├── CONCURRENCY.md
+│   └── TESTING.md
 ├── frontend/
 │   ├── e2e/
 │   │   ├── helpers/
@@ -2061,13 +2098,18 @@ cryptoflow/
 │   │           │   ├── CryptoPersistenceIntegrationTest.java
 │   │           │   ├── UserRegistrationIntegrationTest.java
 │   │           │   ├── UserLoginIntegrationTest.java
-│   │           │   └── UserQueryIntegrationTest.java
+│   │           │   ├── UserQueryIntegrationTest.java
+│   │           │   ├── UserRegistrationConcurrencyIntegrationTest.java
+│   │           │   ├── CryptoConcurrencyIntegrationTest.java
+│   │           │   ├── UserQueryConcurrencyIntegrationTest.java
+│   │           │   └── TransactionRollbackConcurrencyIntegrationTest.java
 │   │           ├── repository/
 │   │           │   ├── CryptoOperationRepositoryTest.java
 │   │           │   ├── CryptoOperationOwnershipTest.java
 │   │           │   └── UserRepositoryTest.java
 │   │           ├── security/
-│   │           │   └── SecurityIntegrationTest.java
+│   │           │   ├── SecurityIntegrationTest.java
+│   │           │   └── AuthenticationConcurrencyIntegrationTest.java
 │   │           ├── service/
 │   │           │   └── CryptoServiceTest.java
 │   │           ├── validation/
@@ -2078,14 +2120,17 @@ cryptoflow/
 │   │               │   ├── MatrixMultiplierContractTest.java
 │   │               │   ├── NaiveMatrixMultiplierTest.java
 │   │               │   ├── DynamicMatrixMultiplierTest.java
-│   │               │   └── MatrixMultiplierDifferentialTest.java
+│   │               │   ├── MatrixMultiplierDifferentialTest.java
+│   │               │   └── MatrixMultiplierConcurrencyTest.java
 │   │               ├── aes/
 │   │               │   ├── MixColumnsTest.java
 │   │               │   ├── AesStateTest.java
 │   │               │   ├── AesKeyScheduleTest.java
-│   │               │   └── ExperimentalAes128Test.java
+│   │               │   ├── ExperimentalAes128Test.java
+│   │               │   └── ExperimentalAes128ConcurrencyTest.java
 │   │               └── gcm/
-│   │                   └── AesGcmCipherTest.java
+│   │                   ├── AesGcmCipherTest.java
+│   │                   └── AesGcmCipherConcurrencyTest.java
 │   └── jmh/
 │       └── java/
 │           └── io/github/bagpiper1458/cryptoflow/benchmark/
@@ -2218,6 +2263,9 @@ cryptoflow/
 
 ### Phase 5 — Testing Infrastructure and CI/CD
 
+This checklist preserves the Phase 5 handoff. The later
+[Phase 6.1 verification](docs/TESTING.md#phase-61-local-verification) includes a separate JMH run.
+
 - [x] Backend unit testing with JUnit and Mockito
 - [x] MariaDB integration testing with Testcontainers
 - [x] Step 5.1 — JaCoCo backend code coverage reporting (HTML and XML)
@@ -2267,7 +2315,12 @@ cryptoflow/
 
 ### Phase 6 — Concurrency and System Design
 
-- [ ] Concurrency and thread-safety testing
+- [x] Step 6.1 — [Concurrency and thread-safety implementation and local verification](docs/CONCURRENCY.md)
+  - [x] Audit cryptographic state and backend request ownership
+  - [x] Verify concurrent registration, cryptographic reuse, API persistence and authentication
+  - [x] Verify statistics, history, transaction snapshots and rollback isolation
+  - [x] Run the combined concurrency suite (73/73) and backend regression (324/324)
+  - [x] Verify JaCoCo gates and JMH compatibility (5 methods, 12 smoke configurations)
 - [ ] Asynchronous job processing
 - [ ] Job status management
 - [ ] Resource management

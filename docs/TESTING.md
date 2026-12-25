@@ -1,11 +1,35 @@
 # CryptoFlow — Testing and Verification
 
-This guide describes the automated testing strategy, reproducible local
-verification, CI enforcement and final Phase 5 regression baseline. It
-complements the [project README](../README.md) and
-[frontend README](../frontend/README.md).
+This guide records the Phase 6.1 local backend results and the historical
+Phase 5 regression. See the [project README](../README.md), the
+[frontend README](../frontend/README.md) and the
+[concurrency guide](CONCURRENCY.md) for implementation details.
 
 ## 1. Final regression summary
+
+### Phase 6.1 local verification
+
+**2026-12-25 (UTC+08:00).** Step 6.1.7 ran the backend twice, once under
+the benchmark profile and once under the standard profile. The final
+standard build produced 34 Surefire XML reports with 324 test cases,
+zero failures, zero errors and zero skips. The 73 concurrency cases are
+included in the 324. Repeated executions do not increase the inventory.
+
+| Local check | Expected | Observed |
+|---|---:|---|
+| Step 6.1.6.4 combined concurrency run | 73 | 73 passed in one Maven execution (35.842 s) |
+| Step 6.1.7 benchmark profile | 324 | 324 passed, build successful (59.770 s) |
+| JMH discovery | 5 methods | 3 matrix and 2 AES methods listed |
+| JMH compatibility smoke runs | 12 configurations | 6 matrix and 6 AES completed |
+| Step 6.1.7 standard backend regression | 324 | 324 passed, build successful (1 min 4 s) |
+| JaCoCo report and check | Both gates enforced | Both passed, 56 classes analyzed |
+
+The **591-test project inventory** comprises 324 backend, 192 Vitest and
+75 Playwright tests. The frontend and E2E counts come from the previous
+Phase 5 verification. Step 6.1.7 did not rerun those suites. This is a
+local record and makes no claim about Phase 6.1 PR checks or merge status.
+
+### Phase 5 historical regression
 
 Verification date: **2026-12-19 (UTC+08:00)**. The results below summarize
 developer-provided local output and reported acceptance checks, not an
@@ -47,7 +71,8 @@ results do not establish improvements in application-level latency.
 
 ### Backend verification
 
-The 251 JUnit tests include:
+Phase 6.1 adds [73 concurrency cases](CONCURRENCY.md#2-verification-scope)
+to the original 251 JUnit tests. The Phase 5 suite included the following checks.
 
 - GF(2^8) arithmetic, including 65,536 exhaustive multiplication comparisons.
 - Naive and dynamic matrix multiplication, Toeplitz/circulant contracts and
@@ -63,8 +88,8 @@ The 251 JUnit tests include:
 - Protected endpoints, operation ownership, per-user statistics, pagination
   and cross-user data isolation.
 
-The exhaustive and differential comparisons are assertions within the
-JUnit suite; they are not added to the 251-test total.
+The JUnit cases above contain the exhaustive and differential comparisons.
+The totals count each test case once.
 
 ### Frontend utility and integration verification
 
@@ -107,7 +132,28 @@ Synthetic accounts and operations are used only in the dedicated E2E stack.
 
 ## 3. Coverage and quality gates
 
+### Phase 6.1 JaCoCo results
+
+The final standard build used JaCoCo 0.8.16. Percentages use the root
+counters in `target/site/jacoco/jacoco.xml`, rounded to two decimals.
+Changes are percentage points relative to the Phase 5 figures below.
+
+| Metric | Covered | Missed | Total | Coverage | Change (pp) | Minimum |
+|---|---:|---:|---:|---:|---:|---:|
+| Instructions | 2,988 | 118 | 3,106 | 96.20% | +0.32 | — |
+| Branches | 168 | 32 | 200 | 84.00% | +0.50 | 80% |
+| Lines | 772 | 37 | 809 | 95.43% | +0.37 | 90% |
+| Complexity | 242 | 43 | 285 | 84.91% | 0.00 | — |
+| Methods | 173 | 12 | 185 | 93.51% | 0.00 | — |
+| Classes | 56 | 0 | 56 | 100.00% | 0.00 | — |
+
+Maven ran both `jacoco:report` and `jacoco:check` during `verify`.
+The bundle gates remain at least 90% line and 80% branch coverage.
+The execution data, HTML index and XML report were all nonempty.
+
 ### Backend (JaCoCo 0.8.16)
+
+The following table preserves the Phase 5 baseline from 2026-12-19.
 
 | Metric | Covered | Total | Coverage | Minimum |
 |---|---:|---:|---:|---:|
@@ -163,13 +209,47 @@ docker version
 .\mvnw.cmd clean verify
 ```
 
-Expected: 251 passing tests, JaCoCo coverage report, all coverage checks
+Expect 324 passing tests, a JaCoCo coverage report, all coverage checks
 met, `BUILD SUCCESS`. A plain `.\mvnw.cmd test` runs tests but is not
 the complete verification gate.
 
 ```powershell
 Invoke-Item target/site/jacoco/index.html
 ```
+
+### Focused and combined concurrency runs
+
+Use Java 21 and the Maven Wrapper from the repository root. Docker Engine
+is required for the five Spring Boot suites. They start MariaDB 11.4 with
+Flyway in `cryptoflow_test`. The three cryptographic core classes run
+without Spring or Docker. See the [worker and timeout settings](CONCURRENCY.md#13-test-execution-and-reproducibility).
+
+Run an individual class to isolate a failure. The expected counts follow
+the [suite inventory](CONCURRENCY.md#2-verification-scope).
+
+```powershell
+.\mvnw.cmd "-Dtest=UserRegistrationConcurrencyIntegrationTest" test
+.\mvnw.cmd "-Dtest=AesGcmCipherConcurrencyTest" test
+.\mvnw.cmd "-Dtest=ExperimentalAes128ConcurrencyTest" test
+.\mvnw.cmd "-Dtest=MatrixMultiplierConcurrencyTest" test
+.\mvnw.cmd "-Dtest=CryptoConcurrencyIntegrationTest" test
+.\mvnw.cmd "-Dtest=AuthenticationConcurrencyIntegrationTest" test
+.\mvnw.cmd "-Dtest=UserQueryConcurrencyIntegrationTest" test
+.\mvnw.cmd "-Dtest=TransactionRollbackConcurrencyIntegrationTest" test
+```
+
+Run all eight together to check for interference in one Maven execution.
+The expected total is 73 with zero failures, errors or skips.
+
+```powershell
+.\mvnw.cmd "-Dtest=UserRegistrationConcurrencyIntegrationTest,AesGcmCipherConcurrencyTest,ExperimentalAes128ConcurrencyTest,MatrixMultiplierConcurrencyTest,CryptoConcurrencyIntegrationTest,AuthenticationConcurrencyIntegrationTest,UserQueryConcurrencyIntegrationTest,TransactionRollbackConcurrencyIntegrationTest" test
+```
+
+Inspect `target/surefire-reports/TEST-*.xml` before the next clean build.
+The registration race can produce duplicate-key diagnostics. The rollback
+suite expects a controlled persistence error and checks the exact exception
+and transaction outcome. Investigate any unexpected error, timeout,
+skipped case or mismatch in the [combined results](CONCURRENCY.md#12-combined-regression-results).
 
 ### Frontend
 
@@ -326,11 +406,12 @@ substitute for regular `clean verify`. Before building, stop the running
 backend. From the repository root:
 
 ```powershell
-.\mvnw.cmd -Pbenchmark "-DskipTests" clean verify
+.\mvnw.cmd -Pbenchmark clean verify
 java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar -l
 java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*MatrixMultiplicationBenchmark.*" -p size=4 -wi 1 -i 1 -w 1s -r 1s -f 1 -t 1 -prof gc -foe true
 java -jar target/cryptoflow-0.1.0-SNAPSHOT-benchmarks.jar ".*Aes128Benchmark.*" -wi 1 -i 1 -w 1s -r 1s -f 1 -t 1 -prof gc -foe true
-git diff --exit-code -- benchmarks/
+git diff --exit-code -- benchmarks/ frontend/src/data/benchmarkResults.ts
+.\mvnw.cmd clean verify
 ```
 
 Expected: executable benchmark JAR, discoverable matrix and AES
@@ -339,15 +420,21 @@ benchmark data. These smoke runs check compatibility only, not
 performance claims. The published 36 configurations and 360 observations
 remain the archived baseline.
 
-JMH compatibility was reported as verified during the earlier
-quality-gate checks. The final regression proceeded to documentation
-after Step 5.7.5; the final JMH console output and smoke results were not
-provided in the verification record here. Confirm this final execution
-before sign-off. Do not substitute invented benchmark scores or timings.
+The Phase 5 quality-gate checks reported JMH compatibility. The Phase 5
+sign-off record did not include the final Step 5.7.5 smoke transcript.
+Step 6.1.7 independently verified the commands above with tests enabled
+in both builds. The previous shortcut `-Pbenchmark "-DskipTests"` omits
+the profile regression and cannot reproduce the 324-test profile result.
 
-A clean benchmark build can remove the normal app JAR and JaCoCo
-reports. To restore both, with Docker running and all Java processes
-using the artifacts stopped, run `.\mvnw.cmd clean verify` again.
+JMH 1.37 listed matrix `preparation`, `evaluation` and `endToEnd`, each run
+at size 4 with NAIVE and DYNAMIC. AES `encrypt` and `decrypt` each ran with
+NAIVE, DYNAMIC and JCA. The commands write no result files. The archived
+JSON files and generated frontend dataset retained their original hashes.
+
+Keep Docker running for the final standard build. It replaces the benchmark
+JAR with the normal build outputs, including the executable Spring Boot
+`-app.jar`, and regenerates JaCoCo data and reports. Use the final Surefire
+reports for the backend baseline.
 
 ## 5. Automated CI and merge protection
 
@@ -426,15 +513,19 @@ branch-protection setting.
   future work. Viewport emulation does not represent every physical device.
 - More targeted error, timeout, recovery, cancellation-race and low-coverage
   public/layout/benchmark component tests remain desirable.
-- Concurrency, sustained load, security auditing, deployment and operational
-  observability require separate verification.
+- Phase 6.1 covered bounded concurrency with MockMvc and MariaDB.
+  [Outstanding work](CONCURRENCY.md#15-known-limitations-and-future-work)
+  includes real server load, multi-instance deployments and storage failures.
+  Security auditing and operational observability require separate verification.
 - JMH smoke runs are not statistically robust performance measurements,
   and archived measurements should not be presented as new full-stack data.
-- Phase 5.7 documentation is complete when these files are reviewed;
-  the final PR CI, squash merge, synchronized main and branch cleanup
-  still need confirmation.
 
 ## 8. Final sign-off
+
+The checklist below records the Phase 5.7 documentation handoff. At that
+point the final PR checks, squash merge, main synchronization and branch
+cleanup still needed confirmation. The [Phase 6.1 local verification](#phase-61-local-verification)
+is a separate record.
 
 - [x] Backend regression: 251/251; JaCoCo gates passed.
 - [x] Frontend regression: 192/192; V8 gates, build and lint passed.
