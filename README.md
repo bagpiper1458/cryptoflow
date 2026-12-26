@@ -11,15 +11,15 @@ Its primary optimization targets fixed structured matrices whose
 precomputed coefficients can be reused across changing input vectors.
 The project also provides an independent JCA-based AES-GCM module
 and a reproducible performance benchmarking suite.
-A Spring Boot backend exposes eight versioned REST APIs for status,
-registration, login, JCA-based authenticated encryption and decryption,
-user profiles, paginated operation history, and personal statistics.
+A Spring Boot backend exposes ten versioned REST endpoints for status,
+registration, login, synchronous JCA-based encryption and decryption,
+user profiles, operation history, statistics and asynchronous matrix verification.
 Spring Security provides stateless JWT authentication and authorization.
 MariaDB persistence stores user accounts and successful operation metadata
 using Spring Data JPA, Hibernate, and versioned Flyway migrations.
 A React and TypeScript frontend runs in the same repository, using Vite,
 React Router, Tailwind CSS, and Lucide React for a routed application shell.
-Axios provides a shared HTTP client for the eight REST endpoints, and
+Axios provides a shared HTTP client for eight of these endpoints, and
 the landing page queries the backend status through a Vite development proxy.
 The frontend supports registration, login, in-memory JWT sessions, user
 profile retrieval, protected routes, and logout. Public pages and the authenticated
@@ -49,6 +49,13 @@ The project focuses on:
 ## Project Status
 
 Under active development.
+
+**Step 6.2 implementation and local verification complete (2026-12-25, UTC+08:00).**
+Authenticated users can [submit and poll matrix verification jobs](docs/ASYNC_JOBS.md).
+The [local regression](docs/TESTING.md#phase-62-local-verification) passed
+**831 distinct tests** across the backend (564), Vitest (192) and Playwright (75).
+All six coverage gates passed. GitHub Actions checks and PR review are separate
+from these local results.
 
 **Phase 6.1 local verification (2026-12-25, UTC+08:00).** The backend
 passed **324/324 tests**, including **73 concurrency tests** in eight
@@ -322,7 +329,9 @@ limits remain the responsibility of the calling application.
 - Spring-managed cryptographic configuration and constructor injection.
 - Framework-independent JCA AES-GCM core behind a service layer.
 - Executable application JAR with the `app` classifier.
-- Eight versioned REST endpoints covering status, authentication, crypto operations, and the user dashboard.
+- Ten versioned REST endpoints, three public and seven protected by bearer JWTs.
+- Owner-scoped matrix jobs with a dedicated worker pool, bounded queue,
+  per-user quotas, rolling rate limits and five-minute terminal retention.
 - Java record request/response DTOs and Jackson JSON conversion.
 - Base64 transport of binary inputs and outputs.
 - Jakarta Bean Validation and decoded binary length validation.
@@ -409,8 +418,8 @@ authorization remains enforced independently.
 
 - Shared Axios instance with a relative `/api/v1` base URL, JSON Accept header, and 10-second timeout.
 - Vite proxy forwards `/api` to `http://127.0.0.1:8080` without rewriting paths.
-- TypeScript request and response interfaces and wrappers for all eight REST endpoints.
-- Explicit bearer-token arguments for the five authenticated endpoints; response interceptor handles rejection of the current session token.
+- Eight TypeScript API wrappers connected to the UI. Matrix jobs currently use the backend API directly.
+- Explicit bearer-token arguments for the five protected wrappers. The response interceptor handles rejection of the current session token.
 - Normalized backend JSON errors, HTTP failures, network failures, and timeouts.
 - Landing-page status component with loading, connected, error, and manual retry states, plus cancellation on unmount.
 
@@ -580,13 +589,15 @@ working buffers.
 ### Backend Request Flow
 
 ```text
-HTTP Client (Swagger UI; React integration planned)
+HTTP Client (React, Swagger UI or other API client)
     |
     v
 Embedded Tomcat / Spring Security Filter Chain
+    |  Job routes only: global rate limit before bearer authentication
     |  JWT signature and claims validation
     |  UserJwtAuthenticationConverter --> UserRepository (existence check)
     |  Public routes / authenticated routes / default deny
+    |  Job routes only: per-user limit and input checks after authorization
     v
 Spring MVC DispatcherServlet
     +-- StatusController --> StatusResponse
@@ -597,6 +608,9 @@ Spring MVC DispatcherServlet
     |       +-- CryptoInputDecoder / Jakarta Bean Validation
     |       +-- AesGcmCipher --> JCA AES/GCM/NoPadding
     |       +-- On success: CryptoOperationRepository (validated user ID)
+    +-- JobController --> JobService
+    |       +-- JobRegistry (in-memory reservations and owner-scoped snapshots)
+    |       +-- BoundedJobExecutor --> MatrixJobProcessor (Naive and Dynamic)
     +-- UserQueryController --> UserQueryService (read-only queries)
             +-- UserRepository / CryptoOperationRepository
                     |
@@ -612,6 +626,11 @@ Each operation creates its own `Cipher`. The service does not retain
 request-specific keys or data. [Concurrent API tests](docs/CONCURRENCY.md#7-concurrent-api-persistence)
 exercise the shared service with independent authenticated requests.
 The experimental AES-128 implementation is not used by the REST APIs.
+
+The [matrix verification path](docs/ASYNC_JOBS.md#3-architecture) returns
+HTTP 202 with a job URI. Workers compare server-generated fixtures. Job state
+lives in one JVM and disappears on restart. Only authentication needs a user
+lookup for these requests. Matrix work creates no crypto operation history.
 
 Protected requests are authenticated before reaching the controller. JWTs
 carry the user's ID as their subject. A signed token for a nonexistent user is
@@ -743,7 +762,7 @@ OpenApiDocumentationTest (MockMvc + JsonPath)
 Springdoc derives API paths, schemas, and Bean Validation constraints
 from the application. Explicit Swagger annotations describe operation
 semantics, decoded binary size limits, error responses, and examples.
-The OpenApiCustomizer declares bearerAuth only on the five protected
+The OpenApiCustomizer declares bearerAuth only on the seven protected
 operations and documents shared security errors. Documentation does not
 replace runtime validation or authorization.
 
@@ -805,10 +824,11 @@ page requests. No account deletion or retention API is implemented.
 The project emphasizes correctness, reproducibility,
 and regression testing through automated verification.
 
-See the [testing guide](docs/TESTING.md) for the Phase 5 record, the
-[Phase 6.1 local baseline](docs/TESTING.md#phase-61-local-verification),
-commands and quality gates. The [concurrency guide](docs/CONCURRENCY.md)
-describes the eight suites, transaction boundaries and evidence for isolation.
+See the [Step 6.2 local baseline](docs/TESTING.md#phase-62-local-verification)
+for counts and coverage, the [concurrency guide](docs/CONCURRENCY.md) for
+Step 6.1 transaction isolation and the [job guide](docs/ASYNC_JOBS.md)
+for admission, deadlines and shutdown. The testing guide also retains the
+Phase 5 and [Phase 6.1 records](docs/TESTING.md#phase-61-local-verification).
 
 ### Testing Strategies
 
@@ -849,7 +869,8 @@ describes the eight suites, transaction boundaries and evidence for isolation.
 | GF(2^8) multiplication | 65,536 input combinations |
 | Randomized matrix comparisons | 960 comparisons |
 | Matrix types | Toeplitz and circulant |
-| Matrix dimensions | 1, 2, 4, 8, 16, 32, 64, 128 |
+| Matrix dimensions in the original differential tests | 1, 2, 4, 8, 16, 32, 64, 128 |
+| Matrix job dimensions | 64, 128, 256, 512 |
 | AES MixColumns | Known-answer test vector |
 | Randomized testing | Fixed random seeds |
 
@@ -874,7 +895,7 @@ describes the eight suites, transaction boundaries and evidence for isolation.
 | Crypto Error Handling Integration Tests | 4 |
 | Crypto Controller Integration Tests | 13 |
 | Crypto Controller Mockito Tests | 4 |
-| OpenAPI Documentation Tests | 12 |
+| OpenAPI Documentation Tests | 14 |
 | Crypto Operation Repository Tests | 6 |
 | Crypto Persistence Integration Tests | 5 |
 | User Repository Tests | 4 |
@@ -891,9 +912,21 @@ describes the eight suites, transaction boundaries and evidence for isolation.
 | Authentication Concurrency Integration Tests | 5 |
 | User Query Concurrency Integration Tests | 5 |
 | Transaction Rollback Concurrency Integration Tests | 4 |
-| **Total** | **324** |
+| Job execution configuration and bounded executor (2 suites) | 41 |
+| Job registry, processor and service (4 suites) | 53 |
+| Job request parser, rate limiter and request filter (3 suites) | 105 |
+| Job controller, API, concurrent API and HTTP transport (4 suites) | 25 |
+| Job lifecycle, quotas, shutdown, route protection and HTTP capacity (5 suites) | 14 |
+| **Total** | **564** |
 
-On 2026-12-25, the standard Maven build ran 324 tests in 34 suites with
+Step 6.2.7 passed **564 tests in 52 suites** locally on 2026-12-25 with
+zero failures, errors, skips or Surefire retries. All 73 Step 6.1 concurrency
+tests ran. The 252 job-related cases include 12 existing OpenAPI tests,
+so Step 6.2 added **240** backend cases. Embedded Tomcat tests checked the
+4,096-byte submission limit with real chunked requests.
+
+**Phase 6.1 historical test inventory.** On 2026-12-25, the standard
+Maven build ran 324 tests in 34 suites with
 zero failures, errors or skips. This includes all 73 concurrency cases.
 The **591-test project inventory** combines those 324 backend tests with
 192 Vitest and 75 Playwright tests verified in Phase 5. Step 6.1.7 did
@@ -950,6 +983,14 @@ JaCoCo 0.8.16 is configured in the root `pom.xml`:
   unit and integration tests without changing the test count.
 - The `benchmark` profile sets `jacoco.skip=true`, keeping coverage
   instrumentation and reporting separate from JMH execution.
+
+#### Phase 6.2 local coverage and benchmark compatibility
+
+On 2026-12-25 the standard build reached **95.99% line coverage** and
+**91.22% branch coverage**. See the [JaCoCo counters](docs/TESTING.md#phase-62-jacoco-results).
+The benchmark profile passed the same 564 cases. All five JMH methods were
+discoverable and all 12 smoke configurations completed without changing
+archived results. Neither repeated tests nor smoke runs increase the inventory.
 
 #### Phase 6.1 local coverage and benchmark compatibility
 
@@ -1890,6 +1931,7 @@ cryptoflow/
 │   └── workflows/
 │       └── ci.yml
 ├── docs/
+│   ├── ASYNC_JOBS.md
 │   ├── CONCURRENCY.md
 │   └── TESTING.md
 ├── frontend/
@@ -2014,6 +2056,8 @@ cryptoflow/
 │   │           ├── Main.java
 │   │           ├── config/
 │   │           │   ├── CryptoConfiguration.java
+│   │           │   ├── JobExecutionConfiguration.java
+│   │           │   ├── JobProperties.java
 │   │           │   ├── OpenApiConfiguration.java
 │   │           │   ├── OpenApiSecurityConfiguration.java
 │   │           │   ├── JwtConfiguration.java
@@ -2023,10 +2067,12 @@ cryptoflow/
 │   │           │   ├── StatusController.java
 │   │           │   ├── CryptoController.java
 │   │           │   ├── AuthController.java
+│   │           │   ├── JobController.java
 │   │           │   └── UserQueryController.java
 │   │           ├── dto/
 │   │           │   ├── StatusResponse.java
 │   │           │   ├── auth/ (registration and login DTOs)
+│   │           │   ├── job/ (matrix request, submission and status DTOs)
 │   │           │   ├── user/ (profile DTO)
 │   │           │   ├── crypto/
 │   │           │   │   ├── EncryptRequest.java
@@ -2042,10 +2088,13 @@ cryptoflow/
 │   │           │   ├── CryptoOperation.java
 │   │           │   ├── OperationType.java
 │   │           │   └── User.java
+│   │           ├── job/ (executor, registry, service, processor and immutable job types)
 │   │           ├── repository/
 │   │           │   ├── CryptoOperationRepository.java
 │   │           │   └── UserRepository.java
 │   │           ├── exception/
+│   │           │   ├── JobApiError.java
+│   │           │   ├── JobExceptionHandler.java
 │   │           │   ├── InvalidCryptoInputException.java
 │   │           │   ├── GlobalExceptionHandler.java
 │   │           │   ├── AuthExceptionHandler.java
@@ -2053,6 +2102,9 @@ cryptoflow/
 │   │           │   ├── InvalidCredentialsException.java
 │   │           │   └── InvalidRegistrationException.java
 │   │           ├── security/
+│   │           │   ├── JobGlobalRateLimitFilter.java
+│   │           │   ├── JobRateLimiter.java
+│   │           │   ├── JobRequestFilter.java
 │   │           │   ├── JwtTokenService.java
 │   │           │   ├── UserJwtAuthenticationConverter.java
 │   │           │   └── SecurityErrorHandler.java
@@ -2063,6 +2115,7 @@ cryptoflow/
 │   │           │   └── UserQueryService.java
 │   │           ├── validation/
 │   │           │   ├── CryptoApiLimits.java
+│   │           │   ├── MatrixJobRequestParser.java
 │   │           │   └── CryptoInputDecoder.java
 │   │           └── crypto/
 │   │               ├── GaloisField.java
@@ -2088,12 +2141,16 @@ cryptoflow/
 │   │           ├── MainTest.java
 │   │           ├── config/
 │   │           │   ├── CryptoConfigurationTest.java
+│   │           │   ├── JobExecutionConfigurationTest.java
 │   │           │   └── MariaDbTestConfiguration.java
 │   │           ├── controller/
 │   │           │   ├── StatusControllerTest.java
 │   │           │   ├── CryptoErrorHandlingTest.java
 │   │           │   ├── CryptoControllerIntegrationTest.java
 │   │           │   ├── CryptoControllerMockTest.java
+│   │           │   ├── JobControllerTest.java
+│   │           │   ├── JobApiIntegrationTest.java
+│   │           │   ├── JobHttpTransportIntegrationTest.java
 │   │           │   ├── OpenApiDocumentationTest.java
 │   │           │   ├── CryptoPersistenceIntegrationTest.java
 │   │           │   ├── UserRegistrationIntegrationTest.java
@@ -2103,16 +2160,21 @@ cryptoflow/
 │   │           │   ├── CryptoConcurrencyIntegrationTest.java
 │   │           │   ├── UserQueryConcurrencyIntegrationTest.java
 │   │           │   └── TransactionRollbackConcurrencyIntegrationTest.java
+│   │           ├── job/ (executor, service, API concurrency, quotas and shutdown tests)
 │   │           ├── repository/
 │   │           │   ├── CryptoOperationRepositoryTest.java
 │   │           │   ├── CryptoOperationOwnershipTest.java
 │   │           │   └── UserRepositoryTest.java
 │   │           ├── security/
+│   │           │   ├── JobRateLimiterTest.java
+│   │           │   ├── JobRequestFilterTest.java
+│   │           │   ├── JobRouteProtectionIntegrationTest.java
 │   │           │   ├── SecurityIntegrationTest.java
 │   │           │   └── AuthenticationConcurrencyIntegrationTest.java
 │   │           ├── service/
 │   │           │   └── CryptoServiceTest.java
 │   │           ├── validation/
+│   │           │   ├── MatrixJobRequestParserTest.java
 │   │           │   └── CryptoInputDecoderTest.java
 │   │           └── crypto/
 │   │               ├── GaloisFieldTest.java
@@ -2321,10 +2383,12 @@ This checklist preserves the Phase 5 handoff. The later
   - [x] Verify statistics, history, transaction snapshots and rollback isolation
   - [x] Run the combined concurrency suite (73/73) and backend regression (324/324)
   - [x] Verify JaCoCo gates and JMH compatibility (5 methods, 12 smoke configurations)
-- [ ] Asynchronous job processing
-- [ ] Job status management
-- [ ] Resource management
-- [ ] Request size and workload limits
+- [x] Step 6.2 — [Asynchronous job processing implementation and local verification](docs/ASYNC_JOBS.md)
+  - [x] Submit bounded matrix verification jobs and poll owner-scoped status and results
+  - [x] Enforce job request size, workload bounds, rate limits, quotas and shutdown handling
+  - [x] Verify 831 distinct tests, six coverage gates and JMH compatibility locally
+- [ ] Step 6.3 — Define extended job management and frontend integration requirements
+- [ ] Evaluate broader application resource controls and deployment limits
 - [ ] Performance and load testing
 - [ ] Scalability and reliability improvements
 
@@ -2837,7 +2901,7 @@ The generated specification uses OpenAPI 3.1. The API title is
 the REST API version rather than the Maven application version.
 
 Swagger UI groups endpoints into **Application Status**, **Authentication**,
-**Cryptographic Operations**, and **User Dashboard**. It documents schemas,
+**Cryptographic Operations**, **User Dashboard**, and **Asynchronous Jobs**. It documents schemas,
 validation constraints, Base64 encoding, and handled error responses.
 
 #### Authenticate and try the protected APIs in Swagger UI
@@ -2892,6 +2956,12 @@ Base URL: `http://127.0.0.1:8080` (local development only)
 | GET | `/api/v1/users/me` | Current user profile | Yes | 200 |
 | GET | `/api/v1/crypto/operations` | Personal operation history | Yes | 200 |
 | GET | `/api/v1/crypto/statistics` | Personal operation counts | Yes | 200 |
+| POST | `/api/v1/jobs/matrix` | Submit a matrix verification job | Yes | 202 |
+| GET | `/api/v1/jobs/{jobId}` | Read an owned job and its available outcome | Yes | 200 |
+
+For [job request and response examples](docs/ASYNC_JOBS.md#5-rest-api-contracts),
+use the **Asynchronous Jobs** group in Swagger UI. Poll the returned
+`Location` with the same owner's credentials.
 
 #### Application Status
 
@@ -3069,7 +3139,9 @@ The payload is 46 bytes for this 18-byte plaintext (28 bytes of AES-GCM overhead
 
 #### Error Responses
 
-Handled cryptographic, authentication, query validation, and security failures use a consistent JSON object:
+See [job errors and backpressure](docs/ASYNC_JOBS.md#10-error-handling) for
+job-specific statuses and headers. The synchronous endpoints use the same
+`code` and `message` structure for handled errors.
 
 ```json
 {
@@ -3257,7 +3329,7 @@ including:
 - Secure key generation, storage, and rotation.
 - Per-key encryption limits.
 - Nonce lifecycle and collision risk management.
-- Total request-body size limits, resource protection, and rate limiting.
+- Application-wide request size and resource controls beyond the [job route limits](docs/ASYNC_JOBS.md#8-resource-limits-and-backpressure).
 - Secure transport (TLS), production secret storage and signing-key rotation.
 - Login rate limiting, account lifecycle, password policy review and token revocation strategy.
 - Deployment-specific authorization review, Swagger access restrictions, and CORS policy.

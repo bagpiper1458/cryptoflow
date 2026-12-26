@@ -3,11 +3,11 @@ package io.github.bagpiper1458.cryptoflow.dto.error;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * Standard error response for cryptographic REST APIs.
+ * Standard error response for CryptoFlow REST APIs.
  */
 @Schema(
     description = """
-        Standard error response for cryptographic API failures.
+        Standard error response for API failures.
         Does not expose sensitive input values or internal
         exception details.
         """
@@ -27,7 +27,15 @@ public record ApiErrorResponse(
             "AUTH_OPERATION_FAILED",
             "UNAUTHORIZED",
             "FORBIDDEN",
-            "INVALID_AUTHENTICATION_REQUEST"
+            "INVALID_AUTHENTICATION_REQUEST",
+            "JOB_NOT_FOUND",
+            "JOB_REQUEST_TOO_LARGE",
+            "JOB_UNSUPPORTED_MEDIA_TYPE",
+            "JOB_RATE_LIMIT_EXCEEDED",
+            "JOB_ACTIVE_LIMIT_EXCEEDED",
+            "JOB_RETAINED_LIMIT_EXCEEDED",
+            "JOB_SERVICE_UNAVAILABLE",
+            "JOB_OPERATION_FAILED"
         }
     )
     String code,

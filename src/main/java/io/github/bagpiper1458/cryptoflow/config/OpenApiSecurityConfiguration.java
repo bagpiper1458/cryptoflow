@@ -14,6 +14,7 @@ import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
@@ -55,7 +56,19 @@ public class OpenApiSecurityConfiguration {
                         """)
             );
 
+            // Swagger annotation allowableValues are strings. Clients must send JSON integers.
+            var dimension = new IntegerSchema();
+            dimension.setEnum(List.of(64, 128, 256, 512));
+            openApi.getComponents().getSchemas().get("MatrixJobRequest")
+                .addProperty("dimension", dimension);
+
+            Operation submit = openApi.getPaths().get("/api/v1/jobs/matrix").getPost();
+            Operation poll = openApi.getPaths().get("/api/v1/jobs/{jobId}").getGet();
+            documentJobOperation(submit, true);
+            documentJobOperation(poll, false);
+
             List<Operation> protectedOperations = List.of(
+                submit, poll,
                 openApi.getPaths()
                     .get("/api/v1/crypto/encrypt")
                     .getPost(),
@@ -81,6 +94,30 @@ public class OpenApiSecurityConfiguration {
                 this::documentProtectedOperation
             );
         };
+    }
+
+    private void documentJobOperation(Operation operation, boolean submission) {
+        ApiResponses responses = operation.getResponses();
+        ApiResponse success = responses.get(submission ? "202" : "200");
+        success.addHeaderObject("Cache-Control", new Header().schema(new StringSchema().example("no-store")));
+        if (submission) {
+            success.addHeaderObject("Location", new Header().description("Owner-only job resource URI.")
+                .schema(new StringSchema().format("uri-reference")));
+            responses.addApiResponse("413", errorResponse("JOB_REQUEST_TOO_LARGE. Maximum 4096 bytes."));
+        } else {
+            responses.addApiResponse("404", errorResponse("JOB_NOT_FOUND. Unknown, expired or not owned."));
+        }
+        responses.addApiResponse("400", errorResponse(submission
+            ? "VALIDATION_FAILED or MALFORMED_REQUEST." : "VALIDATION_FAILED."));
+        responses.addApiResponse("415", errorResponse("JOB_UNSUPPORTED_MEDIA_TYPE."));
+        responses.addApiResponse("429", errorResponse(submission
+            ? "JOB_RATE_LIMIT_EXCEEDED, JOB_ACTIVE_LIMIT_EXCEEDED or JOB_RETAINED_LIMIT_EXCEEDED."
+            : "JOB_RATE_LIMIT_EXCEEDED.")
+            .addHeaderObject("Retry-After", new Header().description(
+                "Whole seconds until the rate window allows another attempt. Only for rate limits.")
+                .schema(new IntegerSchema().minimum(java.math.BigDecimal.ONE))));
+        responses.addApiResponse("500", errorResponse("JOB_OPERATION_FAILED."));
+        responses.addApiResponse("503", errorResponse("JOB_SERVICE_UNAVAILABLE. Capacity or shutdown."));
     }
 
     private void documentProtectedOperation(

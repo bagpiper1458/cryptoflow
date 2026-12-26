@@ -11,10 +11,15 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.bagpiper1458.cryptoflow.security.SecurityErrorHandler;
+import io.github.bagpiper1458.cryptoflow.security.JobGlobalRateLimitFilter;
+import io.github.bagpiper1458.cryptoflow.security.JobRateLimiter;
+import io.github.bagpiper1458.cryptoflow.security.JobRequestFilter;
 import io.github.bagpiper1458.cryptoflow.security.UserJwtAuthenticationConverter;
 
 @Configuration(proxyBeanMethods = false)
@@ -22,6 +27,11 @@ import io.github.bagpiper1458.cryptoflow.security.UserJwtAuthenticationConverter
     type = ConditionalOnWebApplication.Type.SERVLET
 )
 public class SecurityConfiguration {
+
+    @Bean
+    public JobRateLimiter jobRateLimiter() {
+        return new JobRateLimiter();
+    }
 
     @Bean
     public SecurityErrorHandler securityErrorHandler(
@@ -33,11 +43,18 @@ public class SecurityConfiguration {
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
+            JobRateLimiter jobRateLimiter,
+            JsonMapper jsonMapper,
             UserJwtAuthenticationConverter jwtConverter,
             SecurityErrorHandler securityErrorHandler)
             throws Exception {
 
         http
+            // Register only in the security chain, never as container filter beans.
+            .addFilterBefore(new JobGlobalRateLimitFilter(jobRateLimiter, jsonMapper),
+                BearerTokenAuthenticationFilter.class)
+            .addFilterAfter(new JobRequestFilter(jobRateLimiter, jsonMapper),
+                AuthorizationFilter.class)
             .csrf(AbstractHttpConfigurer::disable)
 
             .sessionManagement(session ->
@@ -86,6 +103,9 @@ public class SecurityConfiguration {
                     "/api/v1/crypto/operations",
                     "/api/v1/crypto/statistics"
                 )
+                .authenticated()
+
+                .requestMatchers(JobRequestFilter.SUBMIT, JobRequestFilter.POLL)
                 .authenticated()
 
                 .anyRequest()

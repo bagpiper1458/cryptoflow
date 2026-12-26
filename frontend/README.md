@@ -359,6 +359,11 @@ database connection is required to render the benchmark page.
 
 The shared Axios instance uses `/api/v1`, a 10-second timeout, and an `Accept: application/json` header. Vite proxies `/api` to `http://127.0.0.1:8080`, preserving the path. Production hosting will require a separate reverse proxy configuration.
 
+The backend exposes ten REST endpoints. The table covers the eight React
+wrappers. The two [matrix job endpoints](../docs/ASYNC_JOBS.md#5-rest-api-contracts)
+have no frontend client or job management UI. Step 6.3 integration details
+remain open for review.
+
 | Method | Endpoint (relative to `/api/v1`) | Wrapper | Access |
 |---|---|---|---|
 | GET | `/status` | `getStatus` | Public |
@@ -1108,6 +1113,15 @@ gzip, and the largest emitted JS chunk remained 357.95 kB minified; the
 default 500 kB warning was absent.
 
 ### Testing scope
+
+The [Step 6.2 local regression](../docs/TESTING.md#phase-62-local-verification)
+on 2026-12-25 reran all three layers. **831 distinct tests passed** across
+564 backend cases, 192 Vitest cases in eight files and 75 Chromium cases
+in seven Playwright specs. The production build and ESLint passed. V8
+reproduced 75.35% statements, 76.98% branches, 62.84% functions and 75.53%
+lines. The browser runs cover the existing UI and do not exercise matrix jobs.
+
+#### Phase 6.1 verification history
 
 The [Phase 6.1 local regression](../docs/TESTING.md#phase-61-local-verification)
 on 2026-12-25 passed 324 backend tests, including [73 concurrency cases](../docs/CONCURRENCY.md).

@@ -1,11 +1,43 @@
 # CryptoFlow — Testing and Verification
 
-This guide records the Phase 6.1 local backend results and the historical
-Phase 5 regression. See the [project README](../README.md), the
-[frontend README](../frontend/README.md) and the
-[concurrency guide](CONCURRENCY.md) for implementation details.
+This guide records local verification for Step 6.2 and preserves the
+Phase 6.1 and Phase 5 results. See the [project README](../README.md),
+[frontend README](../frontend/README.md), [concurrency guide](CONCURRENCY.md)
+and [asynchronous job guide](ASYNC_JOBS.md).
 
 ## 1. Final regression summary
+
+### Phase 6.2 local verification
+
+**2026-12-25 (UTC+08:00).** Step 6.2.7 completed the following checks locally.
+GitHub Actions runs separately. These observations do not establish a CI,
+pull request or merge outcome.
+
+| Test layer | Scope | Passed | Failures / errors / skips |
+|---|---|---:|---|
+| Standard backend | 52 Surefire suites | 564 | 0 / 0 / 0 |
+| Frontend | 8 Vitest files | 192 | 0 / 0 / 0 |
+| Chromium E2E | 7 Playwright spec files | 75 | 0 / 0 / 0 |
+| **Distinct automated test cases** | **All three layers** | **831** | **0 / 0 / 0** |
+
+Both Maven builds passed without Surefire retries. Playwright recorded no
+retries or flaky cases. The production frontend build retained route-based
+code splitting and ESLint passed. All six [coverage gates](#3-coverage-and-quality-gates)
+passed. The benchmark profile ran the same 564 cases before the standard
+build. Its repeated tests and the 12 JMH smoke configurations add no cases.
+
+| Backend inventory | Added | Running total |
+|---|---:|---:|
+| Phase 5 baseline | 251 | 251 |
+| Step 6.1 concurrency, all preserved | 73 | 324 |
+| Step 6.2.3 executor | 41 | 365 |
+| Step 6.2.4 processing | 53 | 418 |
+| Step 6.2.5 API and security, including two new OpenAPI cases | 132 | 550 |
+| Step 6.2.6 concurrency and resource protection | 14 | 564 |
+
+The [19 job-related classes](#asynchronous-job-suites) cover **252 cases**.
+They include all 14 cases in `OpenApiDocumentationTest`, of which 12 already
+belonged to the 324-case baseline. The net increase is **240 backend cases**.
 
 ### Phase 6.1 local verification
 
@@ -60,6 +92,8 @@ PR and its post-merge verification remain release-stage checks.
 |---|---|---|
 | Backend unit | Arithmetic, matrix implementation, AES, input validation, error handling | Java/JUnit, test doubles where appropriate |
 | Backend integration | REST contracts, JWT, persistence, ownership, security and migration | Spring Boot, MockMvc, MariaDB Testcontainers, Flyway |
+| Job unit and service | Admission races, deadlines, quota recovery and shutdown | Java 21, Spring context, controlled clocks and worker gates |
+| Job HTTP transport | Chunked submission at 4,096 and 4,097 bytes, multi-user saturation and recovery | HTTP client, embedded Tomcat, signed JWTs and MariaDB Testcontainers |
 | Frontend utility | Encoding, input validation, formatting | Vitest, Node environment and controlled browser API doubles |
 | Frontend component integration | Forms, auth state, API interactions, dashboard, history | React Testing Library, jsdom, MSW HTTP mocks |
 | Browser E2E | Actual UI, client navigation, authenticated HTTP, persisted metadata and isolation | Chromium, Vite E2E proxy, Spring Boot, isolated MariaDB |
@@ -70,6 +104,12 @@ authenticated encryption uses JCA AES-128-GCM; experimental benchmark
 results do not establish improvements in application-level latency.
 
 ### Backend verification
+
+Step 6.2 exercises bounded workers, per-owner visibility, strict request
+parsing, rate limits, backpressure and recovery. MockMvc exercises the
+security chain in process. A separate embedded-server test checks the
+actual chunked body boundary. The [job test guide](ASYNC_JOBS.md#13-testing-and-reproducibility)
+explains what these tests establish.
 
 Phase 6.1 adds [73 concurrency cases](CONCURRENCY.md#2-verification-scope)
 to the original 251 JUnit tests. The Phase 5 suite included the following checks.
@@ -131,6 +171,24 @@ reloading clears the session and browser storage does not persist them.
 Synthetic accounts and operations are used only in the dedicated E2E stack.
 
 ## 3. Coverage and quality gates
+
+### Phase 6.2 JaCoCo results
+
+The 2026-12-25 standard `clean verify` generated the following report-level
+counters in `target/site/jacoco/jacoco.xml`. Deltas are percentage points
+from the [Phase 6.1 baseline](#phase-61-jacoco-results).
+
+| Metric | Covered | Missed | Total | Coverage | Change (pp) | Minimum |
+|---|---:|---:|---:|---:|---:|---:|
+| Instructions | 6,103 | 180 | 6,283 | 97.14% | +0.94 | — |
+| Branches | 426 | 41 | 467 | 91.22% | +7.22 | 80% |
+| Lines | 1,413 | 59 | 1,472 | 95.99% | +0.56 | 90% |
+| Complexity | 495 | 52 | 547 | 90.49% | +5.58 | — |
+| Methods | 299 | 12 | 311 | 96.14% | +2.63 | — |
+| Classes | 98 | 0 | 98 | 100.00% | 0.00 | — |
+
+Both JaCoCo gates passed. The Step 6.2.7 Vitest run reproduced all four
+V8 metrics in the frontend coverage table below and passed each existing gate.
 
 ### Phase 6.1 JaCoCo results
 
@@ -209,7 +267,7 @@ docker version
 .\mvnw.cmd clean verify
 ```
 
-Expect 324 passing tests, a JaCoCo coverage report, all coverage checks
+Expect 564 passing tests, a JaCoCo coverage report, all coverage checks
 met, `BUILD SUCCESS`. A plain `.\mvnw.cmd test` runs tests but is not
 the complete verification gate.
 
@@ -251,6 +309,33 @@ suite expects a controlled persistence error and checks the exact exception
 and transaction outcome. Investigate any unexpected error, timeout,
 skipped case or mismatch in the [combined results](CONCURRENCY.md#12-combined-regression-results).
 
+### Asynchronous job suites
+
+Run from the repository root with Java 21 and Docker available. The first
+three selectors cover disjoint groups. The fourth runs all 19 classes in
+one Maven invocation to expose interference between suites.
+
+```powershell
+# Executor and job processing (94)
+.\mvnw.cmd "-Dtest=JobExecutionConfigurationTest,BoundedJobExecutorTest,JobRegistryTest,MatrixJobProcessorTest,JobServiceTest,JobServiceIntegrationTest" test
+
+# HTTP API, security and OpenAPI (144)
+.\mvnw.cmd "-Dtest=MatrixJobRequestParserTest,JobRateLimiterTest,JobRequestFilterTest,JobControllerTest,JobApiIntegrationTest,JobApiConcurrencyIntegrationTest,JobHttpTransportIntegrationTest,OpenApiDocumentationTest" test
+
+# Concurrency and resource protection (14)
+.\mvnw.cmd "-Dtest=JobLifecycleConcurrencyTest,JobQuotaConcurrencyTest,JobShutdownConcurrencyTest,JobRouteProtectionIntegrationTest,JobCapacityHttpIntegrationTest" test
+
+# Combined compatibility check (252)
+.\mvnw.cmd "-Dtest=JobExecutionConfigurationTest,BoundedJobExecutorTest,JobRegistryTest,MatrixJobProcessorTest,JobServiceTest,JobServiceIntegrationTest,MatrixJobRequestParserTest,JobRateLimiterTest,JobRequestFilterTest,JobControllerTest,JobApiIntegrationTest,JobApiConcurrencyIntegrationTest,JobHttpTransportIntegrationTest,OpenApiDocumentationTest,JobLifecycleConcurrencyTest,JobQuotaConcurrencyTest,JobShutdownConcurrencyTest,JobRouteProtectionIntegrationTest,JobCapacityHttpIntegrationTest" test
+```
+
+For an individual suite, pass just its class name to `-Dtest`. Inspect
+the XML for the selected classes after each run. A focused run can leave
+unrelated reports from earlier executions. Check failure, error, skip and
+retry elements and investigate any unexpected worker or container failure.
+The [JMH procedure](#jmh-compatibility) finishes with a clean standard build
+for the authoritative inventory and coverage report.
+
 ### Frontend
 
 From the repository root:
@@ -270,7 +355,7 @@ cd ..
 Expected: 36 benchmark configurations derived from 360 archived
 measurement observations; generated data unchanged; 192 passing Vitest
 tests; all global V8 thresholds met; successful production build and
-lint. The final recorded build transformed 2,992 modules in 485 ms with
+lint. The Phase 5 build transformed 2,992 modules in 485 ms with
 no large-chunk warning. Initial entry JS: 341.08 kB (110.77 kB gzip);
 largest emitted JS chunk: 357.95 kB. These are observed build outputs,
 not runtime latency measurements.
@@ -290,6 +375,14 @@ for the backend and Playwright runner.
 | MariaDB host port | `127.0.0.1:3307` | `127.0.0.1:3306` |
 | Database and application DB user | `cryptoflow_e2e` | `cryptoflow` |
 | Compose project | `cryptoflow-e2e` | Normal development Compose project |
+
+Step 6.2.7 used a separate session-specific Compose project and temporary
+credentials, checked `SELECT DATABASE()` for `cryptoflow_e2e` and reused the
+verified application JAR. It checked backend liveness on 8081 before the
+Chromium run and released the session's ports and disposable resources
+afterward. The reusable local procedure below preserves its named volume.
+Check for port and resource conflicts first. Never replace existing secrets
+or remove another session's resources.
 
 #### Start the isolated database
 
@@ -346,7 +439,8 @@ the Base64 padding.
 
 #### Start the isolated backend
 
-In the same root terminal, with the E2E environment variables loaded:
+Use the root terminal with the E2E environment loaded. Skip the packaging
+line if the current standard build already produced the verified application JAR.
 
 ```powershell
 .\mvnw.cmd "-DskipTests" package
@@ -420,6 +514,12 @@ benchmark data. These smoke runs check compatibility only, not
 performance claims. The published 36 configurations and 360 observations
 remain the archived baseline.
 
+On 2026-12-25 Step 6.2.7 passed both 564-case builds, discovered all five
+methods and completed six matrix and six AES smoke configurations. Both
+archived JSON datasets and `frontend/src/data/benchmarkResults.ts` retained
+their original hashes. Capture the profile's Surefire results before the
+standard clean build replaces them and produces the final JaCoCo report.
+
 The Phase 5 quality-gate checks reported JMH compatibility. The Phase 5
 sign-off record did not include the final Step 5.7.5 smoke transcript.
 Step 6.1.7 independently verified the commands above with tests enabled
@@ -492,6 +592,13 @@ branch-protection setting.
 
 ## 6. Troubleshooting
 
+During Step 6.2.6 a MariaDB container startup reported a TLS certificate
+that was not yet valid. Testcontainers retried startup and the 252-case
+run passed with zero Surefire retries. The incident did not recur in
+Step 6.2.7. Its cause remains unconfirmed. If it recurs, compare host and
+Docker UTC timestamps and inspect container logs without weakening TLS.
+Record startup attempts separately from test retries.
+
 | Symptom | Check |
 |---|---|
 | Maven fails before integration tests | Verify JDK 21, Docker Engine and Maven Wrapper; inspect Surefire output |
@@ -513,6 +620,9 @@ branch-protection setting.
   future work. Viewport emulation does not represent every physical device.
 - More targeted error, timeout, recovery, cancellation-race and low-coverage
   public/layout/benchmark component tests remain desirable.
+- Step 6.2 checked job capacity, mixed traffic and a targeted Tomcat
+  transport boundary. See [job limitations](ASYNC_JOBS.md#14-known-limitations)
+  for the remaining deployment and load-testing gaps.
 - Phase 6.1 covered bounded concurrency with MockMvc and MariaDB.
   [Outstanding work](CONCURRENCY.md#15-known-limitations-and-future-work)
   includes real server load, multi-instance deployments and storage failures.
