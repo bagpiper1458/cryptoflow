@@ -9,8 +9,29 @@ change within the scope below. The [local regression record](TESTING.md#phase-61
 is dated 2026-12-25 (UTC+08:00).
 
 The tests exercise selected schedules. A passing run cannot establish
-thread safety for every possible interleaving. The project kept its
-existing transaction settings and added no production locks.
+thread safety for every possible interleaving. Step 6.1 kept the existing
+transaction settings and added no production locks. The eight suites and
+their timings below describe that phase.
+
+### Step 6.2 concurrency boundaries
+
+The [asynchronous job service](ASYNC_JOBS.md) introduces shared, mutable
+state for matrix verification. Short synchronized sections protect registry
+reservations and rate-limit windows. The executor coordinates shutdown
+separately. Matrix computation takes place outside those critical sections.
+
+| Concern | Step 6.1 synchronous APIs | Step 6.2 matrix jobs |
+|---|---|---|
+| Execution | Request thread, per-call JCA cipher | Dedicated platform workers and bounded queue |
+| Ownership | JWT principal and database user ID | Verified owner ID and private job snapshots |
+| Consistency | MariaDB transactions and rollback | Atomic reservation, rejection rollback and confirmed task completion |
+| Lifetime | Persisted operation metadata | In-memory outcomes with five-minute retention |
+| Failure recovery | Transaction and security context cleanup | Quota recovery, worker reuse and shutdown reconciliation |
+
+The [Step 6.2 regression](TESTING.md#phase-62-local-verification) retained all
+73 cases. Its [additional suites](TESTING.md#asynchronous-job-suites) exercise
+concurrent polling, executor saturation, deadline checkpoints and both
+graceful and forced shutdown. The original AES-GCM APIs remain synchronous.
 
 ## 2. Verification scope
 
@@ -355,8 +376,9 @@ and do not set performance targets.
 
 ## 15. Known limitations and future work
 
-- MockMvc exercises the filter chain and controllers in process. Real
-  network traffic and servlet-container scheduling need separate tests.
+- Phase 6.1 used MockMvc in process. Step 6.2 also exercised chunked HTTP
+  and concurrent capacity recovery against embedded Tomcat. Those focused
+  checks leave broader network loads and servlet scheduling unverified.
 - Bounded workloads leave long-duration stress, resource exhaustion and
   multi-instance deployments unverified.
 - Injecting a persistence exception does not simulate a database outage,

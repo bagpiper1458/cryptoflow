@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -36,7 +37,7 @@ import java.util.Map;
  * that documented examples are compatible with the actual APIs.
  */
 @SpringBootTest
-@AutoConfigureMockMvc
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 class OpenApiDocumentationTest {
 
     @BeforeEach
@@ -210,6 +211,11 @@ class OpenApiDocumentationTest {
             )
         );
 
+        assertEquals(10, docs.read("$.paths", Map.class).size());
+        assertEquals("Submit a matrix verification job",
+            docs.read("$.paths['/api/v1/jobs/matrix'].post.summary", String.class));
+        assertEquals("Get a matrix verification job",
+            docs.read("$.paths['/api/v1/jobs/{jobId}'].get.summary", String.class));
         List<String> tags = docs.read("$.tags[*].name");
 
         assertEquals(
@@ -217,7 +223,8 @@ class OpenApiDocumentationTest {
                 "Application Status",
                 "Cryptographic Operations",
                 "Authentication",
-                "User Dashboard"
+                "User Dashboard",
+                "Asynchronous Jobs"
             ),
             Set.copyOf(tags)
         );
@@ -403,7 +410,15 @@ class OpenApiDocumentationTest {
                 "AUTH_OPERATION_FAILED",
                 "UNAUTHORIZED",
                 "FORBIDDEN",
-                "INVALID_AUTHENTICATION_REQUEST"
+                "INVALID_AUTHENTICATION_REQUEST",
+                "JOB_NOT_FOUND",
+                "JOB_REQUEST_TOO_LARGE",
+                "JOB_UNSUPPORTED_MEDIA_TYPE",
+                "JOB_RATE_LIMIT_EXCEEDED",
+                "JOB_ACTIVE_LIMIT_EXCEEDED",
+                "JOB_RETAINED_LIMIT_EXCEEDED",
+                "JOB_SERVICE_UNAVAILABLE",
+                "JOB_OPERATION_FAILED"
             ),
             Set.copyOf(errorCodes)
         );
@@ -557,6 +572,58 @@ class OpenApiDocumentationTest {
     }
 
     @Test
+    void shouldDocumentJobInputsAndStateDependentResponses() throws Exception {
+        DocumentContext docs = getOpenApi();
+        String submit = "$.paths['/api/v1/jobs/matrix'].post";
+        String poll = "$.paths['/api/v1/jobs/{jobId}'].get";
+        String json = ".content['application/json'].schema['$ref']";
+        assertEquals(Boolean.TRUE, docs.read(submit + ".requestBody.required", Boolean.class));
+        assertEquals("#/components/schemas/MatrixJobRequest", docs.read(submit + ".requestBody" + json));
+        assertEquals("#/components/schemas/JobSubmissionResponse", docs.read(submit + ".responses['202']" + json));
+        assertEquals("#/components/schemas/JobStatusResponse", docs.read(poll + ".responses['200']" + json));
+        assertEquals("string", docs.read(submit + ".responses['202'].headers.Location.schema.type"));
+        assertEquals("uuid", docs.read(poll + ".parameters[0].schema.format"));
+        String input = SCHEMAS + "MatrixJobRequest";
+        assertEquals(Boolean.FALSE, docs.read(input + ".additionalProperties", Boolean.class));
+        assertEquals(Set.of("matrixType", "dimension", "vectorCount", "fixtureId"),
+            Set.copyOf(docs.<List<String>>read(input + ".required")));
+        String fields = input + ".properties.";
+        assertEquals(Set.of("TOEPLITZ", "CIRCULANT"), Set.copyOf(docs.<List<String>>read(fields + "matrixType.enum")));
+        assertEquals(Set.of("STANDARD_1", "IDENTITY"), Set.copyOf(docs.<List<String>>read(fields + "fixtureId.enum")));
+        assertEquals("integer", docs.read(fields + "dimension.type"));
+        assertEquals(Set.of(64, 128, 256, 512), Set.copyOf(docs.<List<Integer>>read(fields + "dimension.enum")));
+        assertEquals(1, docs.read(fields + "vectorCount.minimum", Integer.class));
+        assertEquals(256, docs.read(fields + "vectorCount.maximum", Integer.class));
+        assertEquals(Set.of("jobId", "jobType"),
+            docs.read(SCHEMAS + "JobSubmissionResponse.properties", Map.class).keySet());
+        assertEquals(Set.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"),
+            Set.copyOf(docs.<List<String>>read(SCHEMAS + "JobStatusResponse.properties.status.enum")));
+        assertEquals(Set.of("matrixType", "dimension", "vectorsVerified", "allMatched"),
+            docs.read(SCHEMAS + "JobVerificationResult.properties", Map.class).keySet());
+        assertEquals(Set.of("QUEUE_TIMEOUT", "EXECUTION_TIMEOUT", "EXECUTION_FAILED"),
+            Set.copyOf(docs.<List<String>>read(SCHEMAS + "JobFailure.properties.code.enum")));
+    }
+
+    @Test
+    void shouldDocumentJobBackpressureAndCacheHeaders() throws Exception {
+        var docs = getOpenApi();
+        for (String path : List.of("$.paths['/api/v1/jobs/matrix'].post", "$.paths['/api/v1/jobs/{jobId}'].get")) {
+            boolean submit = path.endsWith(".post");
+            String responses = path + ".responses";
+            assertEquals("integer", docs.read(responses + "['429'].headers['Retry-After'].schema.type"));
+            assertTrue(docs.read(path + ".description", String.class)
+                .contains(submit ? "120 globally" : "600 times globally"));
+            String success = submit ? "202" : "200";
+            assertEquals("no-store", docs.read(responses + "['" + success + "'].headers['Cache-Control'].schema.example"));
+            for (String code : List.of("400", "401", "403", submit ? "413" : "404", "415", "429", "500", "503")) {
+                String response = responses + "['" + code + "']";
+                assertEquals(ERROR_SCHEMA_REF, docs.read(response + ".content['application/json'].schema['$ref']"));
+                assertEquals("no-store", docs.read(response + ".headers['Cache-Control'].schema.example"));
+            }
+        }
+    }
+
+    @Test
     void shouldRequireBearerAuthenticationForProtectedOperations()
             throws Exception {
 
@@ -567,7 +634,9 @@ class OpenApiDocumentationTest {
             "$.paths['/api/v1/crypto/decrypt'].post",
             "$.paths['/api/v1/users/me'].get",
             "$.paths['/api/v1/crypto/operations'].get",
-            "$.paths['/api/v1/crypto/statistics'].get"
+            "$.paths['/api/v1/crypto/statistics'].get",
+            "$.paths['/api/v1/jobs/matrix'].post",
+            "$.paths['/api/v1/jobs/{jobId}'].get"
         );
 
         for (String operation : protectedOperations) {
@@ -633,7 +702,9 @@ class OpenApiDocumentationTest {
             "$.paths['/api/v1/crypto/decrypt'].post",
             "$.paths['/api/v1/users/me'].get",
             "$.paths['/api/v1/crypto/operations'].get",
-            "$.paths['/api/v1/crypto/statistics'].get"
+            "$.paths['/api/v1/crypto/statistics'].get",
+            "$.paths['/api/v1/jobs/matrix'].post",
+            "$.paths['/api/v1/jobs/{jobId}'].get"
         );
 
         for (String operation : protectedOperations) {

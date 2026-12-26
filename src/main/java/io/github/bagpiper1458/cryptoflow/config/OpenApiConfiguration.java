@@ -28,7 +28,9 @@ public class OpenApiConfiguration {
 
                         This API provides AES-128-GCM authenticated
                         encryption and decryption using the Java
-                        Cryptography Architecture (JCA).
+                        Cryptography Architecture (JCA). Authenticated
+                        users can also submit bounded asynchronous
+                        matrix verification jobs and poll their results.
 
                         All cryptographic inputs and outputs are
                         represented using Base64 encoding.
