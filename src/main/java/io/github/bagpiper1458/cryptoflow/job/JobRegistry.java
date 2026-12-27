@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -13,10 +14,15 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 
+import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor.CancellationOrigin;
+import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor.QueuedCancellation;
 import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor.ShutdownReport;
 import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor.TaskHandle;
+import io.github.bagpiper1458.cryptoflow.job.JobService.Cancellation;
+import io.github.bagpiper1458.cryptoflow.job.JobService.Cancellation.Refused;
 import io.github.bagpiper1458.cryptoflow.job.JobService.Rejection;
 import io.github.bagpiper1458.cryptoflow.job.JobService.SubmissionRejected;
 import io.github.bagpiper1458.cryptoflow.job.JobSnapshot.FailureCode;
@@ -51,6 +57,7 @@ final class JobRegistry {
     private record Moment(Instant utc, long tick) {}
     private record Outcome(JobStatus status, MatrixJobResult result, FailureCode failure, Moment at) {}
     private record Probe(Entry entry, TaskHandle handle) {}
+    private record CancellationCandidate(Entry entry, Ticket ticket, long owner, TaskHandle handle) {}
 
     private static final class Entry {
         final Ticket ticket;
@@ -65,6 +72,10 @@ final class JobRegistry {
             this.ticket = ticket;
             this.owner = owner;
             this.submitted = submitted;
+        }
+
+        boolean visibleTo(long userId) {
+            return owner == userId && (handle != null || terminal != null);
         }
 
         JobSnapshot snapshot() {
@@ -182,6 +193,70 @@ final class JobRegistry {
         }
     }
 
+    Cancellation cancelOwned(long owner, UUID id, Function<TaskHandle, QueuedCancellation> remove) {
+        requireOwner(owner);
+        Objects.requireNonNull(id);
+        refresh();
+        CancellationCandidate candidate;
+        synchronized (lock) {
+            expire(ticks.getAsLong());
+            Entry entry = entries.get(id);
+            if (entry == null || !entry.visibleTo(owner)) {
+                return Refused.NOT_FOUND;
+            }
+            if (entry.terminal != null || entry.started != null || entry.pending != null) {
+                return existingOutcome(entry);
+            }
+            if (closed) {
+                return Refused.UNAVAILABLE;
+            }
+            candidate = new CancellationCandidate(entry, entry.ticket, owner, entry.handle);
+        }
+
+        // A candidate is not a claim. Dispatch, another caller or shutdown may win.
+        QueuedCancellation result;
+        try {
+            result = remove.apply(candidate.handle());
+        } catch (RuntimeException failure) {
+            // A failure returning the result must not contradict an already confirmed cancellation.
+            if (!candidate.handle().confirmedPublicCancellation()) {
+                refresh();
+                throw failure;
+            }
+            result = QueuedCancellation.CANCELLED;
+        }
+        boolean removed = result == QueuedCancellation.CANCELLED || result == QueuedCancellation.REMOVAL_FAILED;
+        if (!removed) {
+            refresh();
+        }
+        synchronized (lock) {
+            expire(ticks.getAsLong());
+            Entry entry = entries.get(id);
+            if (entry != candidate.entry() || entry.ticket != candidate.ticket()
+                    || entry.owner != candidate.owner()) {
+                return Refused.NOT_FOUND;
+            }
+            if (entry.terminal == null && entry.handle != candidate.handle()) {
+                return Refused.NOT_FOUND;
+            }
+            if (removed && entry.terminal == null) {
+                finishRemoved(entry, result == QueuedCancellation.CANCELLED, now());
+            }
+            if (result == QueuedCancellation.REMOVAL_FAILED && entry.terminal.status() == FAILED) {
+                return Refused.OPERATION_FAILED;
+            }
+            if (entry.terminal != null || entry.started != null || entry.pending != null) {
+                return existingOutcome(entry);
+            }
+            return closed || result == QueuedCancellation.SHUTDOWN ? Refused.UNAVAILABLE : Refused.NOT_CANCELLABLE;
+        }
+    }
+
+    private static Cancellation existingOutcome(Entry entry) {
+        return entry.terminal != null && entry.terminal.status() == CANCELLED
+            ? new Cancellation.Confirmed(entry.snapshot()) : Refused.NOT_CANCELLABLE;
+    }
+
     Optional<JobSnapshot> findOwned(long owner, UUID id) {
         requireOwner(owner);
         Objects.requireNonNull(id);
@@ -190,12 +265,27 @@ final class JobRegistry {
         synchronized (lock) {
             expire(tick);
             Entry entry = entries.get(id);
-            if (entry == null || entry.owner != owner
-                    || (entry.handle == null && entry.terminal == null)) {
+            if (entry == null || !entry.visibleTo(owner)) {
                 return Optional.empty();
             }
             return Optional.of(entry.snapshot());
         }
+    }
+
+    List<JobSnapshot> snapshotsOwned(long owner) {
+        requireOwner(owner);
+        refresh();
+        long tick = ticks.getAsLong();
+        var visible = new ArrayList<JobSnapshot>();
+        synchronized (lock) {
+            expire(tick);
+            for (Entry entry : entries.values()) {
+                if (entry.visibleTo(owner)) {
+                    visible.add(entry.snapshot());
+                }
+            }
+        }
+        return List.copyOf(visible);
     }
 
     void stopAdmission() {
@@ -211,8 +301,9 @@ final class JobRegistry {
                 // There is only one drain per executor. Keep its time, never its handles.
                 drainedAt = observed;
                 for (Entry entry : entries.values()) {
-                    if (entry.handle != null && report.neverStartedTasks().contains(entry.handle)) {
-                        finishDrained(entry, drainedAt);
+                    if (entry.handle != null && report.neverStartedTasks().contains(entry.handle)
+                            && entry.handle.cancellationOrigin() != CancellationOrigin.PUBLIC_REMOVAL) {
+                        finishRemoved(entry, true, drainedAt);
                     }
                 }
             }
@@ -238,15 +329,15 @@ final class JobRegistry {
         }
     }
 
-    private enum Completion { RETURNED, THREW, DRAINED }
+    private enum Completion { RETURNED, THREW, CANCELLED_FUTURE }
 
     private void observe(Probe probe) {
         Completion completion;
         try {
             probe.handle().await(Duration.ZERO);
             completion = Completion.RETURNED;
-        } catch (CancellationException drained) {
-            completion = Completion.DRAINED;
+        } catch (CancellationException cancelled) {
+            completion = Completion.CANCELLED_FUTURE;
         } catch (ExecutionException failed) {
             completion = Completion.THREW;
         } catch (InterruptedException interrupted) {
@@ -262,9 +353,13 @@ final class JobRegistry {
             if (entries.get(entry.ticket.id()) != entry || entry.handle != probe.handle()) {
                 return;
             }
-            if (completion == Completion.DRAINED) {
-                // Only never-started submissions can be cancelled by this executor.
-                finishDrained(entry, drainedAt == null ? observed : drainedAt);
+            if (completion == Completion.CANCELLED_FUTURE) {
+                CancellationOrigin origin = probe.handle().cancellationOrigin();
+                if (origin == null) {
+                    throw new IllegalStateException("Unidentified task cancellation");
+                }
+                finishRemoved(entry, true, origin == CancellationOrigin.PUBLIC_REMOVAL
+                    ? now() : (drainedAt == null ? observed : drainedAt));
             } else if (completion == Completion.THREW || entry.pending == null) {
                 Moment at = entry.pending == null ? observed : entry.pending.at();
                 entry.finish(new Outcome(FAILED, null, FailureCode.EXECUTION_FAILED, at));
@@ -274,11 +369,12 @@ final class JobRegistry {
         }
     }
 
-    private static void finishDrained(Entry entry, Moment at) {
+    private static void finishRemoved(Entry entry, boolean cancelled, Moment at) {
         if (entry.started != null || entry.pending != null) {
-            throw new IllegalStateException("Cannot drain a dispatched job");
+            throw new IllegalStateException("Cannot remove a dispatched job");
         }
-        entry.finish(new Outcome(CANCELLED, null, null, at));
+        entry.finish(cancelled ? new Outcome(CANCELLED, null, null, at)
+            : new Outcome(FAILED, null, FailureCode.EXECUTION_FAILED, at));
     }
 
     private Entry requireActive(Ticket ticket) {

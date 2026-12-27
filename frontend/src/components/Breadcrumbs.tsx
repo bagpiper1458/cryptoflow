@@ -10,6 +10,7 @@ const pageNames: Record<string, string> = {
   '/encrypt': 'Encryption',
   '/decrypt': 'Decryption',
   '/history': 'Operation History',
+  '/jobs': 'Matrix Jobs',
 }
 
 export default function Breadcrumbs() {
@@ -31,7 +32,7 @@ export default function Breadcrumbs() {
         className="text-muted transition-colors
           hover:text-foreground"
       >
-        Workspace
+        {normalizedPath === '/jobs' ? 'Dashboard' : 'Workspace'}
       </Link>
 
       <ChevronRight

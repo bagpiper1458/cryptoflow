@@ -18,6 +18,7 @@ public enum JobApiError {
     VALIDATION_FAILED(400, "Invalid job request."),
     MALFORMED_REQUEST(400, "Invalid or unreadable request body."),
     JOB_NOT_FOUND(404, "The requested job was not found."),
+    JOB_NOT_CANCELLABLE(409, "The job cannot be cancelled."),
     JOB_REQUEST_TOO_LARGE(413, "The job request exceeds 4096 bytes."),
     JOB_UNSUPPORTED_MEDIA_TYPE(415, "Unsupported request media type or encoding."),
     JOB_RATE_LIMIT_EXCEEDED(429, "Too many job requests. Please try again later."),

@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import jakarta.servlet.Filter;
@@ -28,6 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import io.github.bagpiper1458.cryptoflow.config.MariaDbTestConfiguration;
 import io.github.bagpiper1458.cryptoflow.controller.JobApiIntegrationTest.TestUsers;
+import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor;
 import io.github.bagpiper1458.cryptoflow.job.JobService;
 import io.github.bagpiper1458.cryptoflow.job.JobStatus;
 
@@ -52,10 +54,13 @@ class JobHttpTransportIntegrationTest {
         FilterRegistrationBean<Filter> framingObserver() {
             var observer = new FilterRegistrationBean<Filter>();
             observer.setOrder(Ordered.HIGHEST_PRECEDENCE);
-            observer.addUrlPatterns(MATRIX);
+            observer.addUrlPatterns("/api/v1/jobs/*");
             observer.setFilter((request, response, chain) -> {
                 var http = (HttpServletRequest) request;
-                if ("chunked".equalsIgnoreCase(http.getHeader("Transfer-Encoding"))
+                String uri = http.getRequestURI();
+                boolean observedRoute = uri.equals(MATRIX) || uri.equals("/api/v1/jobs")
+                    || uri.matches("/api/v1/jobs/[0-9a-f-]{36}/cancel");
+                if (observedRoute && "chunked".equalsIgnoreCase(http.getHeader("Transfer-Encoding"))
                         && http.getHeader("Content-Length") == null && http.getContentLengthLong() == -1) {
                     ((HttpServletResponse) response).setHeader("X-Test-Chunked", "observed");
                 }
@@ -68,6 +73,7 @@ class JobHttpTransportIntegrationTest {
     @LocalServerPort private int port;
     @Autowired private TestUsers users;
     @Autowired private JobService jobs;
+    @Autowired private BoundedJobExecutor executor;
     @Autowired private JsonMapper mapper;
 
     @AfterEach
@@ -95,6 +101,93 @@ class JobHttpTransportIntegrationTest {
                 }
             }
             assertTooLarge(send(client, bearer, "!".repeat(4097).getBytes(UTF_8)));
+        }
+    }
+
+    @Test
+    void listingRequiresAnEmptyBodyForFixedAndChunkedRequests() throws Exception {
+        String bearer = users.bearer(users.create());
+        var uri = URI.create("http://127.0.0.1:" + port + "/api/v1/jobs?size=1");
+        try (var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(5)).build()) {
+            var chunked = HttpRequest.BodyPublishers.ofByteArrays(List.of(new byte[] {1}, new byte[] {2}));
+            assertEquals(-1L, chunked.contentLength());
+            for (var body : List.of(HttpRequest.BodyPublishers.noBody(),
+                    HttpRequest.BodyPublishers.ofString(" "), chunked)) {
+                var request = HttpRequest.newBuilder(uri).header("Authorization", bearer)
+                    .timeout(Duration.ofSeconds(10)).method("GET", body).build();
+                var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                assertEquals(HttpClient.Version.HTTP_1_1, response.version());
+                assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+                if (body.contentLength() < 0) {
+                    assertEquals("observed", response.headers().firstValue("X-Test-Chunked").orElseThrow());
+                }
+                var json = mapper.readTree(response.body());
+                if (body.contentLength() == 0) {
+                    assertEquals(200, response.statusCode());
+                    assertEquals(0, json.get("jobs").size());
+                } else {
+                    assertEquals(400, response.statusCode());
+                    assertEquals("VALIDATION_FAILED", json.get("code").asString());
+                }
+            }
+        }
+    }
+
+    @Test
+    void tomcatRejectsNonemptyCancellationBeforeAnEmptyPostCancelsTheSameJob() throws Exception {
+        String token = users.bearer(users.create());
+        var started = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        Runnable block = () -> {
+            started.countDown();
+            try {
+                assertTrue(release.await(30, TimeUnit.SECONDS));
+            } catch (InterruptedException failure) {
+                throw new AssertionError(failure);
+            }
+        };
+        try (var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(5)).build()) {
+            var first = executor.submit(block);
+            var second = executor.submit(block);
+            try (AutoCloseable cleanup = () -> {
+                release.countDown();
+                assertAll(() -> first.await(Duration.ofSeconds(10)), () -> second.await(Duration.ofSeconds(10)));
+            }) {
+                assertTrue(started.await(10, TimeUnit.SECONDS));
+                String base = "http://127.0.0.1:" + port;
+                var submission = HttpRequest.newBuilder(URI.create(base + MATRIX))
+                    .header("Authorization", token).header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(10)).POST(HttpRequest.BodyPublishers.ofString(BODY)).build();
+                var accepted = client.send(submission, HttpResponse.BodyHandlers.discarding());
+                assertEquals(202, accepted.statusCode());
+                var uri = URI.create(base + accepted.headers().firstValue("Location").orElseThrow() + "/cancel");
+                var chunked = HttpRequest.BodyPublishers.ofByteArrays(List.of(new byte[] {1}, new byte[] {2}));
+                assertEquals(-1L, chunked.contentLength());
+                for (var body : List.of(HttpRequest.BodyPublishers.ofString(" "), chunked,
+                        HttpRequest.BodyPublishers.noBody())) {
+                    var request = HttpRequest.newBuilder(uri).header("Authorization", token)
+                        .timeout(Duration.ofSeconds(10)).POST(body).build();
+                    var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                    assertEquals(HttpClient.Version.HTTP_1_1, response.version());
+                    assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+                    assertTrue(response.headers().firstValue("Location").isEmpty());
+                    if (body == chunked) {
+                        assertEquals("observed", response.headers().firstValue("X-Test-Chunked").orElseThrow());
+                    }
+                    var json = mapper.readTree(response.body());
+                    if (body.contentLength() == 0) {
+                        assertEquals(200, response.statusCode());
+                        assertEquals("CANCELLED", json.get("status").asString());
+                    } else {
+                        assertEquals(400, response.statusCode());
+                        assertEquals("VALIDATION_FAILED", json.get("code").asString());
+                    }
+                }
+            }
+        } finally {
+            release.countDown();
         }
     }
 

@@ -51,7 +51,7 @@ class JobRequestFilterTest {
 
     @ParameterizedTest
     @CsvSource({"POST,/api/v1/crypto/encrypt", "POST,/api/v1/auth/login", "GET,/api/v1/jobs/matrix",
-        "GET,/api/v1/jobs", "PUT,/api/v1/jobs/matrix", "GET,/api/v1/jobs/id/extra",
+        "GET,/api/v1/jobs/", "PUT,/api/v1/jobs/matrix", "GET,/api/v1/jobs/id/extra",
         "HEAD,/api/v1/jobs/id", "GET,/api/v1/jobs/id/", "POST,/api/v1/jobs/matrix/"})
     void bypassesNonJobRoutes(String method, String path) throws Exception {
         var request = new MockHttpServletRequest(method, path);
@@ -65,6 +65,7 @@ class JobRequestFilterTest {
     void matchesOnlyInitialDispatchAndRecognizesInvalidUuidAsPolling() {
         var request = submission();
         assertEquals(SUBMIT, JobRequestFilter.route(request));
+        assertEquals(POLL, JobRequestFilter.route(new MockHttpServletRequest("GET", "/api/v1/jobs")));
         assertEquals(POLL, JobRequestFilter.route(new MockHttpServletRequest("GET", "/api/v1/jobs/bad")));
         request.setDispatcherType(DispatcherType.ERROR);
         assertNull(JobRequestFilter.route(request));
@@ -84,6 +85,57 @@ class JobRequestFilterTest {
         verify(request, never()).getParameter(anyString());
         verify(request, never()).getParts();
         verify(request, never()).getInputStream();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-1,1", "0,1", "4096,0"})
+    void inspectsAtMostOneByteForNonemptyListings(long declared, int reads) throws Exception {
+        var request = spy(new MockHttpServletRequest("GET", "/api/v1/jobs"));
+        request.setUserPrincipal(submission().getUserPrincipal());
+        var bytes = new ByteArrayInputStream(new byte[4096]);
+        doReturn(declared).when(request).getContentLengthLong();
+        doReturn(new DelegatingServletInputStream(bytes)).when(request).getInputStream();
+        filter.doFilter(request, response, chain);
+        rejected(400, "VALIDATION_FAILED");
+        assertEquals(4096 - reads, bytes.available());
+        verify(request, never()).getParameterMap();
+        verify(request, never()).getParts();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-1,1", "0,1", "4096,0"})
+    void cancellationReadsAtMostOneByteWithoutParsingParameters(long length, int reads) throws Exception {
+        var request = spy(new MockHttpServletRequest("POST", "/api/v1/jobs/bad/cancel"));
+        request.setUserPrincipal(submission().getUserPrincipal());
+        assertEquals(SUBMIT, JobRequestFilter.route(request));
+        var bytes = new ByteArrayInputStream(new byte[4096]);
+        doReturn(length).when(request).getContentLengthLong();
+        doReturn(new DelegatingServletInputStream(bytes)).when(request).getInputStream();
+        filter.doFilter(request, response, chain);
+        rejected(400, "VALIDATION_FAILED");
+        assertEquals(4096 - reads, bytes.available());
+        verify(request, times(reads)).getInputStream();
+        verify(request, never()).getParameterMap();
+        verify(request, never()).getParameterNames();
+        verify(request, never()).getParts();
+        assertNull(request.getAttribute(JobRequestFilter.CANCEL_VALIDATED));
+        assertNull(request.getAttribute(JobRequestFilter.BODY));
+    }
+
+    @Test
+    void cancellationUsesOnlyItsOwnValidationMarkerAndRejectsEvenAnEmptyQuery() throws Exception {
+        var request = spy(new MockHttpServletRequest("POST", "/api/v1/jobs/" + UUID.randomUUID() + "/cancel"));
+        request.setUserPrincipal(submission().getUserPrincipal());
+        request.setQueryString("");
+        filter.doFilter(request, response, chain);
+        rejected(400, "VALIDATION_FAILED");
+        verify(request, never()).getInputStream();
+        request.setQueryString(null);
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+        verify(chain).doFilter(eq(request), any());
+        assertEquals(Boolean.TRUE, request.getAttribute(JobRequestFilter.CANCEL_VALIDATED));
+        assertNull(request.getAttribute(JobRequestFilter.BODY));
+        assertNull(request.getAttribute(JobRequestFilter.LIST_QUERY));
     }
 
     @Test

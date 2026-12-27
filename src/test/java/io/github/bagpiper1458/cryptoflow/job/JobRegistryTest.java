@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor.CancellationOrigin;
+import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor.QueuedCancellation;
 import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor.ShutdownReport;
 import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor.TaskHandle;
 import io.github.bagpiper1458.cryptoflow.job.JobRegistry.Ticket;
@@ -280,6 +282,7 @@ class JobRegistryTest {
     void cancelledBeforeReportIsNeverClassifiedAsFailed() throws Exception {
         Ticket ticket = registry.reserve(1);
         TaskHandle handle = done();
+        when(handle.cancellationOrigin()).thenReturn(CancellationOrigin.SHUTDOWN_DRAIN);
         doThrow(new CancellationException()).when(handle).await(Duration.ZERO);
         registry.bind(ticket, handle);
         JobSnapshot cancelled = snapshot(ticket);
@@ -301,6 +304,7 @@ class JobRegistryTest {
         Ticket ticket = registry.reserve(1);
         TaskHandle handle = done();
         TaskHandle unrelated = mock(TaskHandle.class);
+        when(handle.cancellationOrigin()).thenReturn(CancellationOrigin.SHUTDOWN_DRAIN);
         doThrow(new CancellationException()).when(handle).await(Duration.ZERO);
         var report = new ShutdownReport(true, true, false, List.of(unrelated, handle));
         registry.reconcile(report);
@@ -316,6 +320,57 @@ class JobRegistryTest {
         ticks.incrementAndGet();
         registry.reconcile(report);
         assertTrue(registry.findOwned(1, ticket.id()).isEmpty());
+    }
+
+    @Test
+    void publicOriginAloneCannotFinishAJobAndDoesNotUseTheDrainClock() throws Exception {
+        var ticket = registry.reserve(1);
+        var handle = mock(TaskHandle.class);
+        when(handle.cancellationOrigin()).thenReturn(CancellationOrigin.PUBLIC_REMOVAL);
+        registry.bind(ticket, handle);
+        registry.reconcile(new ShutdownReport(true, true, false, List.of(mock(TaskHandle.class))));
+        assertEquals(QUEUED, snapshot(ticket).status());
+        ticks.set(TTL - 1);
+        when(handle.isDone()).thenReturn(true);
+        doThrow(new CancellationException()).when(handle).await(Duration.ZERO);
+        assertEquals(CANCELLED, snapshot(ticket).status());
+        assertDetached(ticket);
+        ticks.set(2 * TTL - 2);
+        assertEquals(CANCELLED, snapshot(ticket).status());
+        ticks.incrementAndGet();
+        assertTrue(registry.findOwned(1, ticket.id()).isEmpty());
+    }
+
+    @Test
+    void unconfirmedReservationAndStaleCandidateCannotChangeAnotherEntry() throws Exception {
+        var ticket = registry.reserve(1);
+        assertEquals(JobService.Cancellation.Refused.NOT_FOUND,
+            registry.cancelOwned(1, ticket.id(), h -> fail("Unbound job")));
+        var handle = mock(TaskHandle.class);
+        registry.bind(ticket, handle);
+        when(handle.cancellationOrigin()).thenReturn(CancellationOrigin.PUBLIC_REMOVAL);
+        doThrow(new CancellationException()).when(handle).await(Duration.ZERO);
+        var result = registry.cancelOwned(1, ticket.id(), candidate -> {
+            assertSame(handle, candidate);
+            when(handle.isDone()).thenReturn(true);
+            assertEquals(CANCELLED, snapshot(ticket).status());
+            ticks.addAndGet(TTL);
+            assertTrue(registry.findOwned(1, ticket.id()).isEmpty());
+            return QueuedCancellation.CANCELLED;
+        });
+        assertEquals(JobService.Cancellation.Refused.NOT_FOUND, result);
+        assertTrue(registry.snapshotsOwned(1).isEmpty());
+        assertTrue(registry.snapshotsOwned(2).isEmpty());
+    }
+
+    @Test
+    void missingProvenanceDoesNotInventPublicSuccess() throws Exception {
+        var ticket = registry.reserve(1);
+        var handle = done();
+        doThrow(new CancellationException()).when(handle).await(Duration.ZERO);
+        assertThrows(IllegalStateException.class, () -> registry.bind(ticket, handle));
+        registry.reconcile(new ShutdownReport(true, true, false, List.of(handle)));
+        assertEquals(CANCELLED, snapshot(ticket).status());
     }
 
     @Test

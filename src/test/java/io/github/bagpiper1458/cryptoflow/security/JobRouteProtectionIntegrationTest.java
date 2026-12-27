@@ -1,5 +1,6 @@
 package io.github.bagpiper1458.cryptoflow.security;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -220,12 +221,104 @@ class JobRouteProtectionIntegrationTest {
     }
 
     @Test
+    void listAndDetailExhaustTheSameGlobalWindowBeforeAuthentication() throws Exception {
+        String list = "/api/v1/jobs";
+        String detail = ROOT + UUID.randomUUID();
+        for (int i = 0; i < 598; i++) {
+            assertEquals(ALLOW, limiter.global(POLL).decision());
+        }
+        String token = users.bearer(users.create());
+        error(send(get(detail), token), 404, "JOB_NOT_FOUND");
+        error(send(get(list), null), 401, "UNAUTHORIZED");
+        clearInvocations(decoder, accounts);
+        limited(send(get(detail), token), 60);
+        limited(send(get(list), token), 60);
+        verifyNoInteractions(decoder, accounts);
+        controls.ticks.addAndGet(MINUTE);
+        assertEquals(200, send(get(list), token).getStatus());
+    }
+
+    @Test
+    void listAndDetailChargeOneOwnerWindowBeforeValidation() throws Exception {
+        long owner = users.create();
+        String token = users.bearer(owner);
+        String other = users.bearer(users.create());
+        String list = "/api/v1/jobs";
+        String detail = ROOT + UUID.randomUUID();
+        for (int i = 0; i < 58; i++) {
+            assertEquals(ALLOW, limiter.user(POLL, owner).decision());
+        }
+        error(send(get(list + "?page=32"), token), 400, "VALIDATION_FAILED");
+        error(send(get(detail), token), 404, "JOB_NOT_FOUND");
+        limited(send(get(list), token), 60);
+        limited(send(get(detail), token), 60);
+        assertEquals(200, send(get(list), other).getStatus());
+        controls.ticks.addAndGet(MINUTE - 1);
+        limited(send(get(list), token), 1);
+        controls.ticks.incrementAndGet();
+        assertEquals(200, send(get(list), token).getStatus());
+    }
+
+    @Test
+    void cancellationAndSubmissionShareGlobalBudgetBeforeJwtLookup() throws Exception {
+        String token = users.bearer(users.create());
+        String cancel = ROOT + UUID.randomUUID() + "/cancel";
+        for (int i = 0; i < 118; i++) {
+            assertEquals(ALLOW, limiter.global(SUBMIT).decision());
+        }
+        error(send(post(cancel), null), 401, "UNAUTHORIZED");
+        error(send(submit(BODY.replace("64", "32")), token), 400, "VALIDATION_FAILED");
+        clearInvocations(decoder, accounts);
+        limited(send(submit(BODY), token), 60);
+        limited(send(post(cancel), token), 60);
+        verifyNoInteractions(decoder, accounts);
+        assertEquals(200, send(get("/api/v1/jobs"), token).getStatus());
+        controls.ticks.addAndGet(MINUTE);
+        error(send(post(cancel), token), 404, "JOB_NOT_FOUND");
+    }
+
+    @Test
+    void concurrentCancellationAndSubmissionShareLastUserSlotWithoutChargingPolls() throws Exception {
+        long owner = users.create();
+        String token = users.bearer(owner);
+        String other = users.bearer(users.create());
+        String cancel = ROOT + UUID.randomUUID() + "/cancel";
+        for (int i = 0; i < 8; i++) {
+            assertEquals(ALLOW, limiter.user(SUBMIT, owner).decision());
+        }
+        error(send(post(cancel + "?ownerId=2"), token), 400, "VALIDATION_FAILED");
+        var responses = race(2, WAIT, i -> send(i == 0 ? post(cancel) : submit(BODY), token));
+        assertEquals(1, responses.stream().filter(r -> r.getStatus() == 429).count());
+        for (int i = 0; i < 2; i++) {
+            var response = responses.get(i);
+            if (response.getStatus() == 429) {
+                limited(response, 60);
+            } else {
+                assertEquals(i == 0 ? 404 : 202, response.getStatus());
+            }
+        }
+        limited(send(post(cancel), token), 60);
+        limited(send(submit(BODY), token), 60);
+        error(send(post(cancel), other), 404, "JOB_NOT_FOUND");
+        assertEquals(200, send(get("/api/v1/jobs"), token).getStatus());
+        controls.ticks.addAndGet(MINUTE - 1);
+        limited(send(post(cancel), token), 1);
+        controls.ticks.incrementAndGet();
+        error(send(post(cancel), token), 404, "JOB_NOT_FOUND");
+    }
+
+    @Test
     void shouldRejectAlternateJobRoutesAndPreserveErrorHeaders() throws Exception {
         long owner = users.create();
         String bearer = users.bearer(owner);
         String id = ROOT + UUID.randomUUID();
         for (var route : List.of(post(MATRIX + "/"), get(id + "/"), post("/api/v1/jobs"),
-                post(id), post("/api/v1/Jobs/matrix"), get(id + "/extra"))) {
+                post(id), post("/api/v1/Jobs/matrix"), get(id + "/extra"), get(ROOT),
+                get("/api/v1/Jobs"), get(URI.create("/api/v1/%6Aobs")), head("/api/v1/jobs"),
+                delete("/api/v1/jobs"), post(id + "/cancel/"), post(id + "/Cancel"),
+                post(id + "/cancel/extra"), post(URI.create(id + "/%63ancel")),
+                post(URI.create("/api/v1/%6Aobs/" + UUID.randomUUID() + "/cancel")),
+                patch(id + "/cancel"), post("/api/v1/jobs/cancel"))) {
             var denied = send(route, bearer);
             error(denied, 403, "FORBIDDEN");
             assertEquals("Bearer", denied.getHeader("WWW-Authenticate"));

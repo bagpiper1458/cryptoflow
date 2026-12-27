@@ -20,6 +20,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import io.github.bagpiper1458.cryptoflow.config.JobProperties;
 import io.github.bagpiper1458.cryptoflow.job.BoundedJobExecutor.TaskHandle;
+import io.github.bagpiper1458.cryptoflow.job.JobService.Cancellation;
 import io.github.bagpiper1458.cryptoflow.job.JobService.Rejection;
 import io.github.bagpiper1458.cryptoflow.job.JobService.SubmissionRejected;
 import io.github.bagpiper1458.cryptoflow.job.JobSnapshot.FailureCode;
@@ -104,6 +105,53 @@ class JobServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.findOwned(-1, UUID.randomUUID()));
         assertThrows(NullPointerException.class, () -> service.submit(1, null));
         assertThrows(NullPointerException.class, () -> service.findOwned(1, null));
+    }
+
+    @Test
+    void refusesInvalidInputAndBothCompletedOutcomes() {
+        var jobs = new JobService(executor, registry, (command, start) -> {
+            if (command.vectorCount() == 2) {
+                throw new IllegalStateException();
+            }
+            return RESULT;
+        }, this::finishBeforeBinding);
+        assertThrows(IllegalArgumentException.class, () -> jobs.cancelOwned(0, UUID.randomUUID()));
+        assertThrows(NullPointerException.class, () -> jobs.cancelOwned(1, null));
+        var success = jobs.submit(1, COMMAND);
+        var failure = jobs.submit(1, new MatrixJobCommand(CIRCULANT, 64, 2, STANDARD_1));
+        for (var id : List.of(success, failure)) {
+            var before = jobs.findOwned(1, id).orElseThrow();
+            assertEquals(id == success ? SUCCEEDED : FAILED, before.status());
+            assertEquals(Cancellation.Refused.NOT_CANCELLABLE, jobs.cancelOwned(1, id));
+            assertEquals(before, jobs.findOwned(1, id).orElseThrow());
+            assertEquals(Cancellation.Refused.NOT_FOUND, jobs.cancelOwned(2, id));
+        }
+    }
+
+    @Test
+    void publicCancellationReleasesOneActiveSlotButRetainsAllOutcomesToTheBoundary() throws Exception {
+        var jobs = service(this::blocked);
+        jobs.submit(2, COMMAND);
+        await(entered);
+        for (int i = 0; i < 32; i++) {
+            UUID id = jobs.submit(1, COMMAND);
+            var confirmed = assertInstanceOf(Cancellation.Confirmed.class, jobs.cancelOwned(1, id));
+            assertEquals(CANCELLED, confirmed.snapshot().status());
+            assertNull(confirmed.snapshot().startedAt());
+            assertEquals(confirmed, jobs.cancelOwned(1, id));
+            assertEquals(0, jobs.listOwned(1, new JobListQuery(0, 1, null)).activeCount());
+        }
+        rejected(jobs, 1, Rejection.RETAINED_LIMIT);
+        var first = jobs.listOwned(1, new JobListQuery(0, 1, null)).jobs().getFirst();
+        ticks.set(Duration.ofMinutes(5).toNanos() - 1);
+        assertEquals(new Cancellation.Confirmed(first), jobs.cancelOwned(1, first.jobId()));
+        rejected(jobs, 1, Rejection.RETAINED_LIMIT);
+        ticks.incrementAndGet();
+        assertEquals(Cancellation.Refused.NOT_FOUND, jobs.cancelOwned(1, first.jobId()));
+        var replacement = jobs.submit(1, COMMAND);
+        assertEquals(QUEUED, jobs.findOwned(1, replacement).orElseThrow().status());
+        release.countDown();
+        handles.getLast().await(WAIT);
     }
 
     @Test
@@ -286,6 +334,7 @@ class JobServiceTest {
             assertEquals(CANCELLED, snapshot.status());
             assertNull(snapshot.startedAt());
             service.shutdown();
+            assertEquals(new Cancellation.Confirmed(snapshot), service.cancelOwned(2, id));
             assertEquals(snapshot, service.findOwned(2, id).orElseThrow());
             ticks.set(Duration.ofMinutes(5).toNanos());
             assertTrue(service.findOwned(2, id).isEmpty());

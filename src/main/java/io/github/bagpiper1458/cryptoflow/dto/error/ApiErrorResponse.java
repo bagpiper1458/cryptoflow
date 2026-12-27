@@ -29,6 +29,7 @@ public record ApiErrorResponse(
             "FORBIDDEN",
             "INVALID_AUTHENTICATION_REQUEST",
             "JOB_NOT_FOUND",
+            "JOB_NOT_CANCELLABLE",
             "JOB_REQUEST_TOO_LARGE",
             "JOB_UNSUPPORTED_MEDIA_TYPE",
             "JOB_RATE_LIMIT_EXCEEDED",

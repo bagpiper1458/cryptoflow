@@ -7,7 +7,6 @@ import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -29,6 +28,7 @@ public final class BoundedJobExecutor {
     private static final Logger LOG = LoggerFactory.getLogger(BoundedJobExecutor.class);
 
     private final JobProperties properties;
+    private final Object identity = new Object();
     private final ThreadPoolExecutor pool;
     private final AtomicBoolean closing = new AtomicBoolean();
     private final CompletableFuture<ShutdownReport> completion = new CompletableFuture<>();
@@ -61,9 +61,28 @@ public final class BoundedJobExecutor {
 
         // execute preserves the exact queue element for shutdownNow. The pool
         // makes the final admission decision even when shutdown races this call.
-        SubmittedTask submission = new SubmittedTask(task);
+        SubmittedTask submission = new SubmittedTask(identity, task);
         pool.execute(submission);
         return submission.handle;
+    }
+
+    enum CancellationOrigin { PUBLIC_REMOVAL, SHUTDOWN_DRAIN }
+    enum QueuedCancellation { CANCELLED, NOT_QUEUED, SHUTDOWN, REMOVAL_FAILED }
+
+    /** Only the winner of remove can resolve this particular submission. */
+    QueuedCancellation tryCancelQueued(TaskHandle handle) {
+        Objects.requireNonNull(handle, "handle");
+        SubmittedTask task = handle.result;
+        if (task == null || task.owner != identity || task.handle != handle) {
+            throw new IllegalArgumentException("Invalid submission handle");
+        }
+        if (closing.get()) {
+            return QueuedCancellation.SHUTDOWN;
+        }
+        if (!pool.remove(task)) {
+            return QueuedCancellation.NOT_QUEUED;
+        }
+        return task.cancelRemoved();
     }
 
     public boolean isShutdown() {
@@ -127,6 +146,7 @@ public final class BoundedJobExecutor {
             List<TaskHandle> neverStarted = new ArrayList<>();
             for (Runnable pending : pool.shutdownNow()) {
                 SubmittedTask task = (SubmittedTask) pending;
+                task.origin = CancellationOrigin.SHUTDOWN_DRAIN;
                 task.cancel(false);
                 neverStarted.add(task.handle);
             }
@@ -168,10 +188,18 @@ public final class BoundedJobExecutor {
     /** One read-only identity per accepted submission, even for a reused Runnable. */
     public static final class TaskHandle {
 
-        private final Future<Void> result;
+        private final SubmittedTask result;
 
-        private TaskHandle(Future<Void> result) {
+        private TaskHandle(SubmittedTask result) {
             this.result = result;
+        }
+
+        CancellationOrigin cancellationOrigin() {
+            return result.origin;
+        }
+
+        boolean confirmedPublicCancellation() {
+            return result.isCancelled() && result.origin == CancellationOrigin.PUBLIC_REMOVAL;
         }
 
         public boolean isDone() {
@@ -182,7 +210,7 @@ public final class BoundedJobExecutor {
          * Zero polls immediately. Timeout and interruption only end this wait.
          * @throws NullPointerException for null
          * @throws IllegalArgumentException for negative or unrepresentable nanoseconds
-         * @throws java.util.concurrent.CancellationException for a drained submission
+         * @throws java.util.concurrent.CancellationException for a removed or drained submission
          */
         public void await(Duration timeout)
                 throws InterruptedException, ExecutionException, TimeoutException {
@@ -192,10 +220,37 @@ public final class BoundedJobExecutor {
 
     private static final class SubmittedTask extends FutureTask<Void> {
 
+        private final Object owner;
         private final TaskHandle handle = new TaskHandle(this);
+        // Written only by the exclusive queue remover, before Future completion.
+        private volatile CancellationOrigin origin;
 
-        private SubmittedTask(Runnable task) {
+        private SubmittedTask(Object owner, Runnable task) {
             super(task, null);
+            this.owner = owner;
+        }
+
+        private QueuedCancellation cancelRemoved() {
+            origin = CancellationOrigin.PUBLIC_REMOVAL;
+            boolean cancellationThrew = false;
+            try {
+                cancel(false);
+            } catch (RuntimeException failure) {
+                // A completion callback can fail after the Future has already transitioned.
+                cancellationThrew = true;
+            }
+            // No worker can run this task. Resolve waiters even if cancellation failed.
+            if (!isDone()) {
+                try {
+                    setException(new IllegalStateException("Unable to confirm queue cancellation"));
+                } catch (RuntimeException failure) {
+                    LOG.error("Exceptional completion of a removed task failed.");
+                }
+            }
+            if (cancellationThrew) {
+                LOG.warn("Queue cancellation raised an exception. Using the actual Future outcome.");
+            }
+            return isCancelled() ? QueuedCancellation.CANCELLED : QueuedCancellation.REMOVAL_FAILED;
         }
 
         @Override

@@ -19,6 +19,10 @@ import {
   expectOperationRows,
 } from './helpers/operations.ts'
 
+import {
+  details, expectResult, jobRow, openJobs, readPage, sampleJob, seedPage, submitJob,
+} from './helpers/jobs.ts'
+
 const VIEWPORTS = [
   {
     name: 'Mobile',
@@ -76,6 +80,7 @@ async function expectWorkspaceNavigation(
     'Encrypt',
     'Decrypt',
     'History',
+    'Jobs',
     'Benchmarks',
   ]) {
     await expect(
@@ -93,6 +98,78 @@ async function expectWorkspaceNavigation(
     }),
   ).toBeVisible()
 }
+
+test.describe('Responsive matrix jobs', () => {
+  for (const viewport of [...VIEWPORTS, { name: 'Narrow mobile', width: 320, height: 720 }]) {
+    test(`supports job management on ${viewport.name}`, async ({ page, request }, testInfo) => {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height })
+      const { accessToken } = await startWorkspace(page, request)
+      await seedPage(request, accessToken)
+      await expectWorkspaceNavigation(page)
+      await openJobs(page)
+      await expectNoHorizontalOverflow(page)
+
+      const form = page.getByRole('form', { name: 'New verification' })
+      const type = form.getByRole('combobox', { name: 'Matrix type' })
+      const dimension = form.getByRole('combobox', { name: 'Dimension' })
+      const vectors = form.getByRole('spinbutton', { name: 'Vector count' })
+      const fixture = form.getByRole('combobox', { name: 'Fixture' })
+      const submit = form.getByRole('button', { name: 'Submit job' })
+      await type.selectOption('CIRCULANT')
+      await type.focus()
+      await page.keyboard.press('Tab')
+      await expect(dimension).toBeFocused()
+      await expect(dimension).toHaveCSS('outline-style', 'solid')
+      await expect(dimension).not.toHaveCSS('outline-width', '0px')
+      await dimension.selectOption('64')
+      await vectors.fill('2')
+      await fixture.selectOption('IDENTITY')
+      await fixture.focus()
+      await page.keyboard.press('Tab')
+      await expect(submit).toBeFocused()
+      const command = { ...sampleJob, matrixType: 'CIRCULANT' } as const
+      const id = await submitJob(page, command)
+      await readPage(page, () => page.getByLabel('Rows per page').selectOption('5'), 0, 5)
+      const next = page.getByRole('button', { name: 'Next page' })
+      const previous = page.getByRole('button', { name: 'Previous page' })
+      await expect(previous).toBeDisabled()
+      await readPage(page, () => next.click(), 1, 5)
+      await expect(next).toBeDisabled()
+      await readPage(page, () => previous.click(), 0, 5)
+      const row = jobRow(page, id)
+      await row.press('Enter')
+      await expect(details(page)).toBeFocused()
+      await expectResult(page, id, command)
+      await expectNoHorizontalOverflow(page)
+
+      // Check the rendered boxes as well as the document, including clipped text.
+      for (const element of [
+        type, dimension, vectors, fixture, submit, next, previous,
+        row, details(page), row.getByText(id), details(page).getByText(id),
+      ]) {
+        await expect(element).toBeVisible()
+        const fits = await element.evaluate(node => {
+          const bounds = node.getBoundingClientRect()
+          return bounds.left >= -1 && bounds.right <= document.documentElement.clientWidth + 1
+            && node.scrollWidth <= node.clientWidth + 1
+        })
+        expect(fits, `Horizontal fit at ${viewport.width}px for ${element}`).toBe(true)
+      }
+      if (viewport.name === 'Desktop' || viewport.name === 'Mobile') {
+        await page.screenshot({
+          path: testInfo.outputPath(`jobs-${viewport.width}.png`),
+          fullPage: true,
+          mask: [page.getByRole('banner').getByText('Authenticated user').locator('..')],
+        })
+      }
+      await page.keyboard.press('Tab')
+      const close = page.getByRole('button', { name: 'Close job details' })
+      await expect(close).toBeFocused()
+      await close.press('Enter')
+      await expect(page.getByRole('region', { name: 'Your jobs' })).toBeFocused()
+    })
+  }
+})
 
 test.describe('Responsive Public Pages', () => {
   for (const viewport of VIEWPORTS) {

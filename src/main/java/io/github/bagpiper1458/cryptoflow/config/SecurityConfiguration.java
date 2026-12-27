@@ -105,7 +105,8 @@ public class SecurityConfiguration {
                 )
                 .authenticated()
 
-                .requestMatchers(JobRequestFilter.SUBMIT, JobRequestFilter.POLL)
+                .requestMatchers(JobRequestFilter.SUBMIT, JobRequestFilter.CANCEL,
+                    JobRequestFilter.LIST, JobRequestFilter.POLL)
                 .authenticated()
 
                 .anyRequest()

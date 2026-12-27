@@ -33,7 +33,48 @@ The [Step 6.2 regression](TESTING.md#phase-62-local-verification) retained all
 concurrent polling, executor saturation, deadline checkpoints and both
 graceful and forced shutdown. The original AES-GCM APIs remain synchronous.
 
+### Step 6.3 listing and cancellation concurrency
+
+Listing takes one immutable snapshot of the authenticated owner's visible
+jobs. The registry copies entries under its lock. Counting active jobs,
+filtering, sorting, paging and mapping responses happen after unlock.
+An unconfirmed reservation consumes quota but stays private.
+
+[Queued cancellation](ASYNC_JOBS.md#65-queued-cancellation-and-dispatch-races)
+has several distinct points of coordination.
+
+| Event | What becomes true |
+|---|---|
+| Candidate selected under lock | Entry, ticket, owner and handle identify the submission. A worker can still dispatch it. |
+| Exact queue removal outside the lock | The slot is reusable immediately and this submission cannot execute. If dispatch wins, removal fails even before the worker records its start. |
+| Future resolved | The remover publishes `PUBLIC_REMOVAL` or `SHUTDOWN_DRAIN` before cancellation becomes observable. Readers inspect the actual outcome outside the lock. |
+| First valid terminal publication | The registry rechecks identity and releases active quota once. A concurrent detail or list reader can finish reconciliation first. |
+| Expiration and cleanup | Retained capacity recovers after the five-minute lifetime. A repeated cancellation preserves the original outcome time. |
+
+Public cancellation cannot interrupt a running computation. Shutdown can
+request interruption. Only actual pool termination confirms workers have
+exited. See [identity and fallback rules](ASYNC_JOBS.md#77-cancellation-identity-and-provenance).
+
+The Step 6.3.7 [27-class run](TESTING.md#asynchronous-job-suites) included
+these examples of bounded, controlled interleavings.
+
+| Test | Evidence |
+|---|---|
+| [QueuedTaskCancellationTest](../src/test/java/io/github/bagpiper1458/cryptoflow/job/QueuedTaskCancellationTest.java) | Repeated runnable submissions have separate identities. A blocked worker leaves the recovered queue slot available. |
+| [JobCancellationConcurrencyTest](../src/test/java/io/github/bagpiper1458/cryptoflow/job/JobCancellationConcurrencyTest.java) | Dispatch before registry start, competing removers, observers before the initiator and quota recovery |
+| [JobCancellationShutdownTest](../src/test/java/io/github/bagpiper1458/cryptoflow/job/JobCancellationShutdownTest.java) | Graceful shutdown after confirmed public removal and forced drain of another candidate |
+
+The graceful case starts with cancellation already confirmed. It leaves
+other simultaneous orderings open. Protection against replacing an entry
+with another using the same UUID rests on static inspection of the
+[identity checks](../src/main/java/io/github/bagpiper1458/cryptoflow/job/JobRegistry.java).
+The tests did not force that replacement. These examples cover specific
+schedules and make no claim of exhaustive race or historical scenario-ID coverage.
+
 ## 2. Verification scope
+
+The eight classes below are the original Step 6.1 suite. The later job
+suites have a [separate inventory](TESTING.md#asynchronous-job-suites).
 
 | Test class | Cases | Focus |
 |---|---:|---|
@@ -79,6 +120,9 @@ request data across calls. They keep dependencies while request builders,
 decoded inputs, identities and newly created entities belong to individual
 calls. Spring Security resolves the authenticated principal for each
 protected request. Controllers derive ownership from that principal.
+
+The [job registry](ASYNC_JOBS.md#7-thread-safety-and-atomic-admission)
+coordinates mutable state in a single JVM independently of these requests.
 
 [CryptoService](../src/main/java/io/github/bagpiper1458/cryptoflow/service/CryptoService.java) records an operation
 only after successful encryption or decryption. On the normal request
@@ -273,6 +317,12 @@ requests. Each response still contains unique IDs. Once writes stop, a
 new traversal must return all eight records in order, with the correct
 owner, operation type, UTC timestamp and page metadata.
 
+[Job pages](ASYNC_JOBS.md#56-list-owned-jobs) have similar offset drift
+across calls, with different ordering and storage. The in-memory collection
+uses `submittedAt DESC` and canonical UUID text descending. State changes
+can move rows into or out of a filter, and expiry can remove them. MariaDB
+transaction isolation applies to operation history only in this comparison.
+
 ## 11. Transaction rollback isolation
 
 The rollback suite locates the transaction interceptor on the live
@@ -328,6 +378,10 @@ See the [dated results](TESTING.md#phase-61-local-verification) and
 [coverage counters](TESTING.md#phase-61-jacoco-results) for the full
 breakdown and the distinction between local runs and project inventory.
 
+[Step 6.3.7](TESTING.md#phase-63-local-verification) retained the original
+73 cases in the 658-test backend run. The 346 job-related cases also belong
+to that backend inventory.
+
 ## 13. Test execution and reproducibility
 
 Use JDK 21, the Maven Wrapper and Docker Engine. The
@@ -360,6 +414,9 @@ and do not set performance targets.
 
 ## 14. Security and database safety
 
+- Keep job ownership at the authenticated boundary. Workers receive a ticket
+  and immutable command. Job snapshots stay in memory and matrix verification
+  creates no crypto operation records.
 - Use the [MariaDB test configuration](../src/test/java/io/github/bagpiper1458/cryptoflow/config/MariaDbTestConfiguration.java).
   Each integration suite checks `SELECT DATABASE()` against `cryptoflow_test`
   before setup and cleanup. Never point these tests at a development database.
@@ -379,6 +436,9 @@ and do not set performance targets.
 - Phase 6.1 used MockMvc in process. Step 6.2 also exercised chunked HTTP
   and concurrent capacity recovery against embedded Tomcat. Those focused
   checks leave broader network loads and servlet scheduling unverified.
+- Step 6.3 extended embedded Tomcat coverage to listing and cancellation
+  with empty and chunked requests. Browser tests did not force dispatch
+  timing to obtain a successful queued cancellation.
 - Bounded workloads leave long-duration stress, resource exhaustion and
   multi-instance deployments unverified.
 - Injecting a persistence exception does not simulate a database outage,
