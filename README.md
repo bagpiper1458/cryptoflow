@@ -11,7 +11,7 @@ Its primary optimization targets fixed structured matrices whose
 precomputed coefficients can be reused across changing input vectors.
 The project also provides an independent JCA-based AES-GCM module
 and a reproducible performance benchmarking suite.
-A Spring Boot backend exposes ten versioned REST endpoints for status,
+A Spring Boot backend exposes twelve versioned REST endpoints for status,
 registration, login, synchronous JCA-based encryption and decryption,
 user profiles, operation history, statistics and asynchronous matrix verification.
 Spring Security provides stateless JWT authentication and authorization.
@@ -19,7 +19,7 @@ MariaDB persistence stores user accounts and successful operation metadata
 using Spring Data JPA, Hibernate, and versioned Flyway migrations.
 A React and TypeScript frontend runs in the same repository, using Vite,
 React Router, Tailwind CSS, and Lucide React for a routed application shell.
-Axios provides a shared HTTP client for eight of these endpoints, and
+Axios provides a shared HTTP client for all twelve endpoints, and
 the landing page queries the backend status through a Vite development proxy.
 The frontend supports registration, login, in-memory JWT sessions, user
 profile retrieval, protected routes, and logout. Public pages and the authenticated
@@ -31,12 +31,14 @@ forms now call the existing JCA AES-GCM APIs, with browser key generation,
 input validation, and result display. The authenticated history page now
 provides server-side pagination, personal statistics, responsive operation
 metadata and independent loading and recovery states.
+The protected [Matrix Jobs workspace](frontend/README.md#matrix-job-management)
+supports submission, owner-scoped browsing and queued cancellation.
 The public performance benchmark dashboard visualizes archived JMH
 measurements, matrix preparation and evaluation costs, modeled amortization,
 experimental AES-128 performance, and allocation traffic without contacting
 the backend.
-Route-based lazy loading and automatic code splitting reduce the initial
-JavaScript entry chunk by 60.09% relative to the benchmark dashboard baseline.
+The original route-based lazy-loading change reduced the initial JavaScript
+entry chunk by 60.09% relative to the benchmark dashboard baseline.
 
 The project focuses on:
 
@@ -49,6 +51,14 @@ The project focuses on:
 ## Project Status
 
 Under active development.
+
+**Step 6.3 implementation and local verification complete (2026-12-27, UTC+08:00).**
+The [local regression](docs/TESTING.md#phase-63-local-verification) passed
+**1,068 distinct tests** across the backend (658), Vitest (323) and
+Playwright (87), up 237 from Step 6.2. All six coverage gates, production
+build, lint and JMH compatibility checks passed. This milestone covers
+local work only. PR creation, GitHub Actions, merge, post-merge checks
+and issue closure require separate confirmation.
 
 **Step 6.2 implementation and local verification complete (2026-12-25, UTC+08:00).**
 Authenticated users can [submit and poll matrix verification jobs](docs/ASYNC_JOBS.md).
@@ -329,9 +339,10 @@ limits remain the responsibility of the calling application.
 - Spring-managed cryptographic configuration and constructor injection.
 - Framework-independent JCA AES-GCM core behind a service layer.
 - Executable application JAR with the `app` classifier.
-- Ten versioned REST endpoints, three public and seven protected by bearer JWTs.
+- Twelve versioned REST endpoints, three public and nine protected by bearer JWTs.
 - Owner-scoped matrix jobs with a dedicated worker pool, bounded queue,
   per-user quotas, rolling rate limits and five-minute terminal retention.
+- Filtered job pages, same-owner detail lookup and cancellation while still queued.
 - Java record request/response DTOs and Jackson JSON conversion.
 - Base64 transport of binary inputs and outputs.
 - Jakarta Bean Validation and decoded binary length validation.
@@ -407,30 +418,33 @@ role administration, or production login rate limiting are implemented.
 - TypeScript compilation, production build, and lint verified for the initialization baseline.
 - Generated dependencies and build output excluded from version control.
 
-The landing page calls the public status API. Login and registration are
-functional, the authenticated dashboard displays live data, and encryption
-and decryption forms and paginated history are implemented. The public benchmark
+The landing page calls the public status API. After registration and login,
+users can view live dashboard data, encrypt and decrypt messages, page
+through operation history and manage matrix jobs. The public benchmark
 page displays archived JMH results independently of backend availability.
-Frontend route guards are implemented; backend
+Frontend route guards control navigation. Backend
 authorization remains enforced independently.
 
 ### Frontend API Integration
 
 - Shared Axios instance with a relative `/api/v1` base URL, JSON Accept header, and 10-second timeout.
 - Vite proxy forwards `/api` to `http://127.0.0.1:8080` without rewriting paths.
-- Eight TypeScript API wrappers connected to the UI. Matrix jobs currently use the backend API directly.
-- Explicit bearer-token arguments for the five protected wrappers. The response interceptor handles rejection of the current session token.
+- Twelve typed endpoint wrappers, including four for matrix jobs.
+- Explicit bearer-token arguments for the nine protected wrappers. The response interceptor handles rejection of the current session token.
 - Normalized backend JSON errors, HTTP failures, network failures, and timeouts.
 - Landing-page status component with loading, connected, error, and manual retry states, plus cancellation on unmount.
 
-The status endpoint is a basic application liveness check, not a comprehensive dependency readiness check. All eight endpoint wrappers are connected to the UI; TypeScript interfaces do not perform runtime JSON validation. Do not log or persist access tokens, passwords, cryptographic keys, or request/response bodies.
+The status endpoint checks application liveness only. The UI uses all
+twelve wrappers. TypeScript interfaces do not validate JSON at runtime.
+Do not log or persist access tokens, passwords, cryptographic keys or
+request and response bodies.
 
 ### Frontend Authentication
 
 - Registration and login forms with client-side validation and backend error feedback.
 - React authentication context, provider, and `useAuth` hook.
 - In-memory JWT session and user profile loaded through `GET /api/v1/users/me` after login.
-- Protected routes for dashboard, encryption, decryption, and history; public home and benchmarks.
+- Protected routes for dashboard, encryption, decryption, history and matrix jobs. Home and Benchmarks remain public.
 - Authentication-aware navigation, logout, and landing-page action.
 - Session expiry timer with focus and visibility checks; Axios response interceptor clears a session only when HTTP 401 rejects its current bearer token.
 - No access token or password persistence in local or session storage by the application.
@@ -442,6 +456,7 @@ Reloading the SPA requires signing in again. Logout clears only the frontend ses
 - `PublicLayout` provides the public header, authentication-aware actions, and footer for home, login, registration, benchmarks, and not-found pages.
 - `WorkspaceLayout` provides the authenticated page shell with `WorkspaceSidebar`, `WorkspaceHeader`, breadcrumbs, and shared footer.
 - Sidebar `NavLink` components highlight the active route; breadcrumbs reflect the current workspace page.
+- **RESEARCH** places Jobs before Benchmarks. The Jobs breadcrumb reads **Dashboard / Matrix Jobs**.
 - At the Tailwind `lg` breakpoint (1024 CSS pixels with default settings), the workspace switches from top navigation to a left sidebar. Smaller screens use visible navigation rather than a collapsed hamburger menu.
 - In-app links preserve the in-memory authentication session when switching between public and workspace layouts. Benchmarks remain public, and authenticated users can return to the dashboard from the public header.
 - All 16 manual layout integration checks were reported passing, including desktop/mobile emulation and authentication regression.
@@ -486,6 +501,14 @@ This is a server-side text encryption demonstration, not a zero-knowledge or cli
 
 The backend enforces user ownership and provides newest-first ordering by timestamp and ID. Only successful operation metadata is returned; keys, plaintext, ciphertext and AAD are not stored in operation records. Offset-based pagination can shift when records are added concurrently. Statistics and history are independent requests, not an atomic database snapshot. Page and size are not stored in the URL. Filtering, deletion and export are outside this milestone. Client request cancellation does not guarantee server-side cancellation. Step 5.3 tests dashboard/history abort signals on unmount; additional cancellation race-condition tests remain planned.
 
+### Frontend Matrix Job Management
+
+Authenticated users can submit a bounded Toeplitz or circulant comparison,
+filter and page through their own jobs, inspect outcomes on the same
+page and request cancellation while queued. The [workspace](frontend/README.md#matrix-job-management)
+uses one completion-driven polling stream. A comparison mismatch is a
+completed result. The public benchmark dashboard remains independent.
+
 ### Frontend Performance Benchmark Dashboard
 
 - Public `/benchmarks` route displays archived JMH results without login, Spring Boot, MariaDB, or a benchmark-specific API.
@@ -527,7 +550,7 @@ verify the production build and ESLint after regeneration.
 ### Frontend Optimization and Lazy Loading
 
 - Home and Not Found remain eagerly imported; Login, Register, Dashboard,
-  Encryption, Decryption, History and Benchmarks use React `lazy(() => import(...))`.
+  Encryption, Decryption, History, Jobs and Benchmarks use React `lazy(() => import(...))`.
 - Each lazy route is wrapped in a route-level `Suspense` boundary in
   `AppRoutes.tsx`. The shared `PageLoading.tsx` component uses an accessible
   status message and a reduced-motion-aware loading indicator.
@@ -609,7 +632,7 @@ Spring MVC DispatcherServlet
     |       +-- AesGcmCipher --> JCA AES/GCM/NoPadding
     |       +-- On success: CryptoOperationRepository (validated user ID)
     +-- JobController --> JobService
-    |       +-- JobRegistry (in-memory reservations and owner-scoped snapshots)
+    |       +-- JobRegistry (in-memory reservations, owner snapshots and reconciliation)
     |       +-- BoundedJobExecutor --> MatrixJobProcessor (Naive and Dynamic)
     +-- UserQueryController --> UserQueryService (read-only queries)
             +-- UserRepository / CryptoOperationRepository
@@ -627,9 +650,11 @@ request-specific keys or data. [Concurrent API tests](docs/CONCURRENCY.md#7-conc
 exercise the shared service with independent authenticated requests.
 The experimental AES-128 implementation is not used by the REST APIs.
 
-The [matrix verification path](docs/ASYNC_JOBS.md#3-architecture) returns
-HTTP 202 with a job URI. Workers compare server-generated fixtures. Job state
-lives in one JVM and disappears on restart. Only authentication needs a user
+[Matrix submission](docs/ASYNC_JOBS.md#3-architecture) returns HTTP 202
+with a job URI. Workers compare server-generated fixtures. Listing copies
+an owner snapshot under lock and pages it after unlock. Cancellation must
+remove the exact queued submission before dispatch. Job state lives in one
+JVM and disappears on restart. Only authentication needs a user
 lookup for these requests. Matrix work creates no crypto operation history.
 
 Protected requests are authenticated before reaching the controller. JWTs
@@ -651,12 +676,12 @@ Browser --> App (BrowserRouter / AuthProvider) --> AppRoutes
     |
     +-- ProtectedRoute (redirect unauthenticated users to Login)
         +-- WorkspaceLayout (sidebar / header / breadcrumbs / footer)
-            +-- Outlet: Dashboard, Encryption, Decryption, History
+            +-- Outlet: Dashboard, Encryption, Decryption, History, Jobs
 ```
 
 Shared design tokens are defined in `frontend/src/index.css` using Tailwind
 CSS `@theme`. Lucide React supplies icons. Home and Not Found are eager
-imports; the remaining seven routes use dynamic page imports with route-level
+imports; the remaining eight routes use dynamic page imports with route-level
 Suspense fallbacks. Layouts and AuthProvider are not lazy page children.
 
 | Route | Page | Current implementation | Access |
@@ -668,10 +693,11 @@ Suspense fallbacks. Layouts and AuthProvider are not lazy page children.
 | `/encrypt` | Encryption | AES-128-GCM text encryption form | Authenticated |
 | `/decrypt` | Decryption | AES-128-GCM payload decryption form | Authenticated |
 | `/history` | Operation History | Personal statistics and server-side paginated operation metadata | Authenticated |
+| `/jobs` | Matrix Jobs | Verification form, owner list, detail panel and queued cancellation | Authenticated |
 | `/benchmarks` | Performance Benchmarks | Archived JMH charts, amortization and allocation analysis | Public |
 | `*` | Not Found | 404 page | Public |
 
-Public pages use `PublicLayout`; the four authenticated feature pages use
+Public pages use `PublicLayout`. The five authenticated feature pages use
 `WorkspaceLayout` nested inside `ProtectedRoute`. The workspace sidebar links
 to the public benchmarks page and home without a full reload.
 
@@ -709,6 +735,9 @@ React page/component
 ```
 
 `src/types/` defines the API contracts. `normalizeApiError` converts errors into a consistent status, code, and message structure. The status component calls `GET /api/v1/status` on mount and manual refresh. The Vite proxy is development-only; production hosting must provide equivalent API routing and an SPA history fallback. The backend independently validates bearer tokens and authorization.
+
+For matrix jobs, `useJobs` coordinates selected snapshots, `useJobPolling`
+and `useJobActions` through the shared client. See the [read and mutation policies](frontend/README.md#controlled-polling-and-expiration).
 
 ### Frontend Cryptographic Operation Flow
 
@@ -762,7 +791,7 @@ OpenApiDocumentationTest (MockMvc + JsonPath)
 Springdoc derives API paths, schemas, and Bean Validation constraints
 from the application. Explicit Swagger annotations describe operation
 semantics, decoded binary size limits, error responses, and examples.
-The OpenApiCustomizer declares bearerAuth only on the seven protected
+The OpenApiCustomizer declares bearerAuth only on the nine protected
 operations and documents shared security errors. Documentation does not
 replace runtime validation or authorization.
 
@@ -824,11 +853,11 @@ page requests. No account deletion or retention API is implemented.
 The project emphasizes correctness, reproducibility,
 and regression testing through automated verification.
 
-See the [Step 6.2 local baseline](docs/TESTING.md#phase-62-local-verification)
+See the [Step 6.3 local baseline](docs/TESTING.md#phase-63-local-verification)
 for counts and coverage, the [concurrency guide](docs/CONCURRENCY.md) for
-Step 6.1 transaction isolation and the [job guide](docs/ASYNC_JOBS.md)
-for admission, deadlines and shutdown. The testing guide also retains the
-Phase 5 and [Phase 6.1 records](docs/TESTING.md#phase-61-local-verification).
+transaction isolation and cancellation races, and the [job guide](docs/ASYNC_JOBS.md)
+for contracts and deadlines. The testing guide retains Phase 5, [Phase 6.1](docs/TESTING.md#phase-61-local-verification)
+and [Step 6.2](docs/TESTING.md#phase-62-local-verification) results.
 
 ### Testing Strategies
 
@@ -895,7 +924,7 @@ Phase 5 and [Phase 6.1 records](docs/TESTING.md#phase-61-local-verification).
 | Crypto Error Handling Integration Tests | 4 |
 | Crypto Controller Integration Tests | 13 |
 | Crypto Controller Mockito Tests | 4 |
-| OpenAPI Documentation Tests | 14 |
+| OpenAPI Documentation Tests | 16 |
 | Crypto Operation Repository Tests | 6 |
 | Crypto Persistence Integration Tests | 5 |
 | User Repository Tests | 4 |
@@ -913,11 +942,19 @@ Phase 5 and [Phase 6.1 records](docs/TESTING.md#phase-61-local-verification).
 | User Query Concurrency Integration Tests | 5 |
 | Transaction Rollback Concurrency Integration Tests | 4 |
 | Job execution configuration and bounded executor (2 suites) | 41 |
-| Job registry, processor and service (4 suites) | 53 |
-| Job request parser, rate limiter and request filter (3 suites) | 105 |
-| Job controller, API, concurrent API and HTTP transport (4 suites) | 25 |
-| Job lifecycle, quotas, shutdown, route protection and HTTP capacity (5 suites) | 14 |
-| **Total** | **564** |
+| Job registry, processor and service (4 suites) | 58 |
+| Job request parser, rate limiter and request filter (3 suites) | 112 |
+| Job controller, API, concurrent API and HTTP transport (4 suites) | 27 |
+| Job lifecycle, quotas, shutdown, route protection and HTTP capacity (5 suites) | 18 |
+| Job listing, query parsing, concurrency and integration (4 suites) | 56 |
+| Queued cancellation, concurrency, shutdown and integration (4 suites) | 18 |
+| **Total** | **658** |
+
+Step 6.3.7 passed **658 tests in 60 classes** locally on 2026-12-27 with
+zero failures, errors or skips. The [27-class job regression](docs/TESTING.md#asynchronous-job-suites)
+covered 346 of these tests, including the 16 OpenAPI cases counted above.
+Three 18/18 cancellation runs repeated a subset. The original 73
+concurrency cases remained in the full run.
 
 Step 6.2.7 passed **564 tests in 52 suites** locally on 2026-12-25 with
 zero failures, errors, skips or Surefire retries. All 73 Step 6.1 concurrency
@@ -983,6 +1020,14 @@ JaCoCo 0.8.16 is configured in the root `pom.xml`:
   unit and integration tests without changing the test count.
 - The `benchmark` profile sets `jacoco.skip=true`, keeping coverage
   instrumentation and reporting separate from JMH execution.
+
+#### Phase 6.3 local coverage and benchmark compatibility
+
+The 2026-12-27 standard build reported **96.07% lines** and **91.26% branches**.
+See the [six JaCoCo counters](docs/TESTING.md#phase-63-jacoco-results).
+The benchmark profile passed the same 658 cases. Discovery found five
+methods. All 12 [compatibility smoke configurations](docs/TESTING.md#jmh-compatibility)
+completed with the three protected datasets unchanged.
 
 #### Phase 6.2 local coverage and benchmark compatibility
 
@@ -1062,6 +1107,11 @@ for commands.
 
 ### Frontend Unit Testing and Coverage (Vitest)
 
+Step 6.3 passed 323 cases in 17 files. The new client and hook tests
+cover request encoding, errors, cooldowns and controlled polling. The
+[V8 report](docs/TESTING.md#step-63-vitest-v8-results) showed 88.24%
+statements, 86.56% branches, 81.36% functions and 88.20% lines.
+
 Step 5.2 adds Vitest 5.1.2 and `@vitest/coverage-v8` 5.1.2 as development
 dependencies. The initial Step 5.2 Vitest configuration used the Node
 test environment, discovered `src/utils/**/*.test.ts`, and scoped
@@ -1126,9 +1176,11 @@ payloads are synthetic, not real JWTs or AES-GCM results. Dashboard chart
 rendering is mocked while the real distribution calculation and chart-data
 selection are exercised. Responsive DOM content is checked, but native
 layout, actual clipboard permissions, browser rendering and real backend
-authorization are not established by these mocked tests. Step 5.4
-provides separate real-browser integration tests; further cancellation
-and race-condition regression work remains planned.
+authorization are not established by these mocked tests. Step 6.3 added
+47 JobsPage and component cases alongside 84 client and hook cases.
+The [frontend guide](frontend/README.md#frontend-component-and-integration-testing)
+describes controlled cancellation and conflict coverage. The following
+table records the original eight files.
 
 | Test file (relative to `frontend/src/`) | Passing tests |
 |---|---:|
@@ -1171,7 +1223,7 @@ not one combined runner.
 
 Step 5.3 broadens the V8 coverage scope to `src/**/*.{ts,tsx}`, excluding
 test/spec files, `src/test/**`, `src/types/**`, and `src/data/**`.
-The V8 report shows:
+The Step 5.3 V8 report shows:
 
 | Scope | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
@@ -1198,7 +1250,7 @@ instrumented by the V8 report. Coverage is not proof of correctness,
 security or complete browser behavior. The broader
 scope is not directly comparable with Step 5.2's utility-only baseline.
 
-Final local verification: 192/192 frontend tests reported passing,
+Phase 5 local verification: 192/192 frontend tests reported passing,
 production build and ESLint reported passing after a TypeScript test
 fix, V8 report generated, and tracked Git differences checked with no
 whitespace errors. Coverage output, dependencies, production build
@@ -1222,16 +1274,19 @@ the React application, the real Spring Boot HTTP API, JWT authentication,
 Flyway migrations and MariaDB persistence. API requests used to seed
 synthetic users/operations also go through the real backend.
 
+The following inventory reflects the Step 6.3.7 local run.
+
 | Spec (relative to `frontend/e2e/`) | Passing tests | Verification |
 |---|---:|---|
 | `smoke.spec.ts` | 2 | Status API via proxy and homepage connectivity |
-| `public-routes.spec.ts` | 17 | Public navigation, static benchmarks, not-found route, protected routes and unauthenticated API rejection |
+| `public-routes.spec.ts` | 22 | Public navigation, static benchmarks, not-found route, protected routes and unauthenticated API rejection |
 | `authentication.spec.ts` | 14 | Registration validation, duplicate username, login/profile, JWT header, SPA redirects, logout, reload and browser storage |
 | `crypto.spec.ts` | 16 | Key generation/visibility, ASCII and Unicode round trips, distinct nonce samples, input rejection, wrong key/AAD, tampering, form cleanup and statistics |
 | `dashboard-history.spec.ts` | 12 | Empty/populated views, distribution, latest five operations, server-side pagination, page size reset, refresh and metadata scope |
 | `user-isolation.spec.ts` | 6 | Per-user statistics and history, pagination, account switching, separate browser contexts and operation ownership |
-| `responsive.spec.ts` | 8 | Public routes at 390/768/1440 CSS pixels, mobile dashboard and crypto, cards/table, overflow and navigation/session preservation |
-| **Total (7 files)** | **75** | **Reported passing** |
+| `jobs.spec.ts` | 3 | Matrix submissions, results, filtering, pagination, refresh, logout and owner isolation |
+| `responsive.spec.ts` | 12 | Navigation, cards/table, overflow and Jobs at 320, 390, 768 and 1440 CSS pixels |
+| **Total (8 files)** | **87** | **Passed locally** |
 
 | Automated suite | Tests passing in the Phase 5 regression |
 |---|---:|
@@ -1260,7 +1315,7 @@ its own named volume. No development database is used by the E2E stack.
 The normal development services use 5173, 8080 and 3306; the backend
 JUnit integration tests use separate Testcontainers databases.
 
-Final local verification reported the full 75-test Playwright suite,
+Phase 5 local verification reported the full 75-test Playwright suite,
 192 Vitest tests, 251 JUnit tests, locked dependency installation, benchmark
 data regeneration (36 configurations / 360 observations), production build,
 ESLint, and Git whitespace and artifact tracking checks passing. The V8
@@ -1318,12 +1373,12 @@ Push to main / Pull request to main / Manual dispatch
     |     Maven clean verify -> JUnit / Testcontainers -> JaCoCo report/check
     |     -> verify nonempty coverage files
     |
-    +-- Frontend Checks (192)
+    +-- Frontend Checks (Vitest discovery)
     |     npm ci -> generate benchmark dataset -> compare tracked dataset
     |     -> Vitest/V8 coverage thresholds -> verify nonempty coverage files
     |     -> TypeScript/Vite production build -> ESLint
     |
-    +-- Playwright E2E Tests (75)
+    +-- Playwright E2E Tests (Playwright discovery)
           npm ci -> install Chromium and Linux dependencies
           -> build Spring Boot JAR -> generate disposable credentials
           -> isolated Compose MariaDB -> Spring Boot readiness
@@ -1700,6 +1755,9 @@ and is not a valid way to test an authenticated redirect. The expiry check tempo
 
 ### Frontend optimization verification and bundle measurements
 
+For Step 6.3, see the [entry, JobsPage and largest chunk sizes](frontend/README.md#step-63-local-bundle-observations).
+The measurements below document the earlier optimization work.
+
 | Metric | Before (PR #40 baseline) | After lazy loading |
 |---|---:|---:|
 | Entry JavaScript (minified) | 854.67 kB | 341.09 kB |
@@ -1939,12 +1997,14 @@ cryptoflow/
 │   │   ├── helpers/
 │   │   │   ├── auth.ts
 │   │   │   ├── crypto.ts
+│   │   │   ├── jobs.ts
 │   │   │   └── operations.ts
 │   │   ├── smoke.spec.ts
 │   │   ├── public-routes.spec.ts
 │   │   ├── authentication.spec.ts
 │   │   ├── crypto.spec.ts
 │   │   ├── dashboard-history.spec.ts
+│   │   ├── jobs.spec.ts
 │   │   ├── user-isolation.spec.ts
 │   │   └── responsive.spec.ts
 │   ├── scripts/
@@ -1958,11 +2018,14 @@ cryptoflow/
 │   │   │   ├── statusApi.ts
 │   │   │   ├── authApi.ts
 │   │   │   ├── cryptoApi.ts
+│   │   │   ├── jobApi.ts
+│   │   │   ├── jobErrors.ts
 │   │   │   └── userApi.ts
 │   │   ├── types/
 │   │   │   ├── api.ts
 │   │   │   ├── auth.ts
 │   │   │   ├── crypto.ts
+│   │   │   ├── jobs.ts
 │   │   │   └── user.ts
 │   │   ├── components/
 │   │   │   ├── AuthForm.tsx
@@ -1983,6 +2046,7 @@ cryptoflow/
 │   │   │   │   ├── StatCard.tsx
 │   │   │   │   ├── OperationDistribution.tsx
 │   │   │   │   └── RecentActivity.tsx
+│   │   │   ├── jobs/ (form, filters, list, status badge, details and pagination)
 │   │   │   └── history/
 │   │   │       ├── OperationTable.tsx
 │   │   │       └── Pagination.tsx
@@ -1992,6 +2056,9 @@ cryptoflow/
 │   │   ├── hooks/
 │   │   │   ├── useAuth.ts
 │   │   │   ├── useDashboard.ts
+│   │   │   ├── useJobs.ts
+│   │   │   ├── useJobActions.ts
+│   │   │   ├── useJobPolling.ts
 │   │   │   └── useOperationHistory.ts
 │   │   ├── layouts/
 │   │   │   ├── PublicLayout.tsx
@@ -2006,6 +2073,8 @@ cryptoflow/
 │   │   │   ├── DecryptPage.tsx
 │   │   │   ├── HistoryPage.tsx
 │   │   │   ├── HistoryPage.test.tsx
+│   │   │   ├── JobsPage.tsx
+│   │   │   ├── JobsPage.test.tsx
 │   │   │   ├── BenchmarksPage.tsx
 │   │   │   └── NotFoundPage.tsx
 │   │   ├── routes/
@@ -2015,6 +2084,7 @@ cryptoflow/
 │   │   │   ├── setup.ts
 │   │   │   └── mocks/
 │   │   │       ├── handlers.ts
+│   │   │       ├── jobHandlers.ts
 │   │   │       └── server.ts
 │   │   ├── utils/
 │   │   │   ├── cryptoValidation.ts
@@ -2072,7 +2142,7 @@ cryptoflow/
 │   │           ├── dto/
 │   │           │   ├── StatusResponse.java
 │   │           │   ├── auth/ (registration and login DTOs)
-│   │           │   ├── job/ (matrix request, submission and status DTOs)
+│   │           │   ├── job/ (matrix request, submission, page and status DTOs)
 │   │           │   ├── user/ (profile DTO)
 │   │           │   ├── crypto/
 │   │           │   │   ├── EncryptRequest.java
@@ -2088,7 +2158,7 @@ cryptoflow/
 │   │           │   ├── CryptoOperation.java
 │   │           │   ├── OperationType.java
 │   │           │   └── User.java
-│   │           ├── job/ (executor, registry, service, processor and immutable job types)
+│   │           ├── job/ (executor, registry, service, processor, list query and immutable job types)
 │   │           ├── repository/
 │   │           │   ├── CryptoOperationRepository.java
 │   │           │   └── UserRepository.java
@@ -2115,6 +2185,7 @@ cryptoflow/
 │   │           │   └── UserQueryService.java
 │   │           ├── validation/
 │   │           │   ├── CryptoApiLimits.java
+│   │           │   ├── JobListQueryParser.java
 │   │           │   ├── MatrixJobRequestParser.java
 │   │           │   └── CryptoInputDecoder.java
 │   │           └── crypto/
@@ -2150,6 +2221,8 @@ cryptoflow/
 │   │           │   ├── CryptoControllerMockTest.java
 │   │           │   ├── JobControllerTest.java
 │   │           │   ├── JobApiIntegrationTest.java
+│   │           │   ├── JobListingIntegrationTest.java
+│   │           │   ├── JobCancellationIntegrationTest.java
 │   │           │   ├── JobHttpTransportIntegrationTest.java
 │   │           │   ├── OpenApiDocumentationTest.java
 │   │           │   ├── CryptoPersistenceIntegrationTest.java
@@ -2160,7 +2233,7 @@ cryptoflow/
 │   │           │   ├── CryptoConcurrencyIntegrationTest.java
 │   │           │   ├── UserQueryConcurrencyIntegrationTest.java
 │   │           │   └── TransactionRollbackConcurrencyIntegrationTest.java
-│   │           ├── job/ (executor, service, API concurrency, quotas and shutdown tests)
+│   │           ├── job/ (executor, service, listing, cancellation, concurrency, quotas and shutdown tests)
 │   │           ├── repository/
 │   │           │   ├── CryptoOperationRepositoryTest.java
 │   │           │   ├── CryptoOperationOwnershipTest.java
@@ -2174,6 +2247,7 @@ cryptoflow/
 │   │           ├── service/
 │   │           │   └── CryptoServiceTest.java
 │   │           ├── validation/
+│   │           │   ├── JobListQueryParserTest.java
 │   │           │   ├── MatrixJobRequestParserTest.java
 │   │           │   └── CryptoInputDecoderTest.java
 │   │           └── crypto/
@@ -2387,7 +2461,11 @@ This checklist preserves the Phase 5 handoff. The later
   - [x] Submit bounded matrix verification jobs and poll owner-scoped status and results
   - [x] Enforce job request size, workload bounds, rate limits, quotas and shutdown handling
   - [x] Verify 831 distinct tests, six coverage gates and JMH compatibility locally
-- [ ] Step 6.3 — Define extended job management and frontend integration requirements
+- [x] Step 6.3 — [Job status management implementation and local verification](frontend/README.md#matrix-job-management)
+  - [x] List, filter and paginate owner-scoped matrix jobs
+  - [x] Cancel queued jobs with confirmed queue removal
+  - [x] Integrate the protected Matrix Jobs workspace and controlled polling
+  - [x] Verify 1,068 distinct automated tests, six coverage gates and JMH compatibility locally
 - [ ] Evaluate broader application resource controls and deployment limits
 - [ ] Performance and load testing
 - [ ] Scalability and reliability improvements
@@ -2512,6 +2590,10 @@ To exercise the browser encryption service, open `/encrypt`, generate a test key
 
 Open `/history` from the sidebar or the dashboard recent activity link. Verify the latest metadata, change Rows per page, navigate across pages, and use the page Refresh button. New accounts show an empty state. See the frontend README for the history verification details.
 
+Open `/jobs` from **RESEARCH**, submit the default verification, inspect
+its details and change the status filter. A small job can finish before
+the first refresh. Only queued jobs offer cancellation.
+
 Open `/benchmarks` to view the archived matrix and AES performance results.
 This public route works even when Spring Boot and MariaDB are stopped.
 
@@ -2544,7 +2626,7 @@ Use `npm run test:watch` (Windows: `npm.cmd run test:watch`) for interactive
 watch mode. The coverage command writes `coverage/index.html`,
 `coverage/coverage-final.json` and `coverage/lcov.info` in the frontend
 directory. These generated artifacts are not committed. See the
-[expanded frontend coverage baseline](#expanded-frontend-coverage-baseline)
+[latest V8 coverage](docs/TESTING.md#step-63-vitest-v8-results)
 and [frontend README](frontend/README.md) for scope and results.
 
 The suites can also be run individually, for example:
@@ -2703,7 +2785,7 @@ npx.cmd playwright install chromium
 npm.cmd run test:e2e
 ```
 
-The expected complete result is 75 passing tests. Playwright starts
+The expected complete result is 87 passing tests. Playwright starts
 `vite.e2e.config.ts` on port 5174 and proxies `/api` to port 8081.
 Ensure that port 5174 is available. Example focused and interactive runs:
 
@@ -2901,8 +2983,10 @@ The generated specification uses OpenAPI 3.1. The API title is
 the REST API version rather than the Maven application version.
 
 Swagger UI groups endpoints into **Application Status**, **Authentication**,
-**Cryptographic Operations**, **User Dashboard**, and **Asynchronous Jobs**. It documents schemas,
-validation constraints, Base64 encoding, and handled error responses.
+**Cryptographic Operations**, **User Dashboard**, and **Asynchronous Jobs**.
+The four job operations cover submission, listing, retrieval and queued
+cancellation. The specification documents schemas, validation constraints,
+Base64 encoding and handled error responses.
 
 #### Authenticate and try the protected APIs in Swagger UI
 
@@ -2957,7 +3041,9 @@ Base URL: `http://127.0.0.1:8080` (local development only)
 | GET | `/api/v1/crypto/operations` | Personal operation history | Yes | 200 |
 | GET | `/api/v1/crypto/statistics` | Personal operation counts | Yes | 200 |
 | POST | `/api/v1/jobs/matrix` | Submit a matrix verification job | Yes | 202 |
+| GET | `/api/v1/jobs` | List owned jobs with status filtering and pagination | Yes | 200 |
 | GET | `/api/v1/jobs/{jobId}` | Read an owned job and its available outcome | Yes | 200 |
+| POST | `/api/v1/jobs/{jobId}/cancel` | Confirm queued cancellation or return a retained cancellation | Yes | 200 |
 
 For [job request and response examples](docs/ASYNC_JOBS.md#5-rest-api-contracts),
 use the **Asynchronous Jobs** group in Swagger UI. Poll the returned
@@ -3011,7 +3097,7 @@ application convention). Login returns HTTP 200 with:
 }
 ```
 
-Include `Authorization: Bearer <accessToken>` for all five protected APIs.
+Include `Authorization: Bearer <accessToken>` for all nine protected APIs.
 Unknown usernames and incorrect passwords return the same generic 401 error.
 The access token is not a refresh token, and client-side logout does not revoke it.
 
@@ -3140,7 +3226,7 @@ The payload is 46 bytes for this 18-byte plaintext (28 bytes of AES-GCM overhead
 #### Error Responses
 
 See [job errors and backpressure](docs/ASYNC_JOBS.md#10-error-handling) for
-job-specific statuses and headers. The synchronous endpoints use the same
+cancellation conflicts, quota errors and rate-limit headers. The synchronous endpoints use the same
 `code` and `message` structure for handled errors.
 
 ```json

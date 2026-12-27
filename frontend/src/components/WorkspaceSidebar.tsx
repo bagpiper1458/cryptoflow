@@ -4,6 +4,7 @@ import {
   LockKeyhole,
   UnlockKeyhole,
   History,
+  ListChecks,
   BarChart3,
   House,
 } from 'lucide-react'
@@ -39,6 +40,11 @@ const navigationGroups = [
   {
     title: 'RESEARCH',
     items: [
+      {
+        label: 'Jobs',
+        path: '/jobs',
+        icon: ListChecks,
+      },
       {
         label: 'Benchmarks',
         path: '/benchmarks',

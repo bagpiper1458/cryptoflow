@@ -211,7 +211,12 @@ class OpenApiDocumentationTest {
             )
         );
 
-        assertEquals(10, docs.read("$.paths", Map.class).size());
+        assertEquals(12, docs.read("$.paths", Map.class).size());
+        assertEquals(12, docs.read("$.paths.*.*.operationId", List.class).size());
+        assertEquals("Cancel a queued matrix verification job",
+            docs.read("$.paths['/api/v1/jobs/{jobId}/cancel'].post.summary", String.class));
+        assertEquals("List owned matrix verification jobs",
+            docs.read("$.paths['/api/v1/jobs'].get.summary", String.class));
         assertEquals("Submit a matrix verification job",
             docs.read("$.paths['/api/v1/jobs/matrix'].post.summary", String.class));
         assertEquals("Get a matrix verification job",
@@ -412,6 +417,7 @@ class OpenApiDocumentationTest {
                 "FORBIDDEN",
                 "INVALID_AUTHENTICATION_REQUEST",
                 "JOB_NOT_FOUND",
+                "JOB_NOT_CANCELLABLE",
                 "JOB_REQUEST_TOO_LARGE",
                 "JOB_UNSUPPORTED_MEDIA_TYPE",
                 "JOB_RATE_LIMIT_EXCEEDED",
@@ -605,9 +611,79 @@ class OpenApiDocumentationTest {
     }
 
     @Test
+    void shouldDocumentOwnedJobPagesAndOptionalQueryConstraints() throws Exception {
+        var docs = getOpenApi();
+        String path = "$.paths['/api/v1/jobs'].get";
+        assertEquals(Set.of("get"), docs.read("$.paths['/api/v1/jobs']", Map.class).keySet());
+        assertFalse(docs.read(path, Map.class).containsKey("requestBody"));
+        assertEquals("#/components/schemas/JobPageResponse",
+            docs.read(path + ".responses['200'].content['application/json'].schema['$ref']"));
+        String page = SCHEMAS + "JobPageResponse";
+        var fields = Set.of("jobs", "page", "size", "totalElements", "totalPages", "hasNext", "activeCount");
+        assertEquals(fields, docs.read(page + ".properties", Map.class).keySet());
+        assertEquals(fields, Set.copyOf(docs.<List<String>>read(page + ".required")));
+        assertEquals("#/components/schemas/JobStatusResponse", docs.read(page + ".properties.jobs.items['$ref']"));
+        List<Map<String, Object>> parameters = docs.read(path + ".parameters");
+        assertEquals(3, parameters.size());
+        assertEquals(Set.of("page", "size", "status"),
+            Set.copyOf(docs.<List<String>>read(path + ".parameters[*].name")));
+        for (int i = 0; i < parameters.size(); i++) {
+            var parameter = parameters.get(i);
+            assertEquals("query", parameter.get("in"));
+            assertNotEquals(Boolean.TRUE, parameter.get("required"));
+            String schema = path + ".parameters[" + i + "].schema.";
+            if ("status".equals(parameter.get("name"))) {
+                assertEquals(Set.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"),
+                    Set.copyOf(docs.<List<String>>read(schema + "enum")));
+            } else {
+                boolean index = "page".equals(parameter.get("name"));
+                assertEquals("integer", docs.read(schema + "type"));
+                assertEquals(index ? 0 : 1, docs.read(schema + "minimum", Integer.class));
+                assertEquals(index ? 31 : 32, docs.read(schema + "maximum", Integer.class));
+                assertEquals(index ? 0 : 10, docs.read(schema + "default", Integer.class));
+            }
+        }
+    }
+
+    @Test
+    void shouldDocumentQueuedCancellationWithoutMatrixSubmissionSemantics() throws Exception {
+        var docs = getOpenApi();
+        String path = "$.paths['/api/v1/jobs/{jobId}/cancel']";
+        assertEquals(Set.of("post"), docs.read(path, Map.class).keySet());
+        String operation = path + ".post";
+        assertFalse(docs.read(operation, Map.class).containsKey("requestBody"));
+        assertEquals(1, docs.read(operation + ".parameters", List.class).size());
+        assertEquals("jobId", docs.read(operation + ".parameters[0].name"));
+        assertEquals("uuid", docs.read(operation + ".parameters[0].schema.format"));
+        String description = docs.read(operation + ".description");
+        for (String phrase : List.of("Owner-only", "executor queue", "without extending retention",
+                "10 attempts per user", "120 globally", "never interrupted")) {
+            assertTrue(description.contains(phrase), phrase);
+        }
+        String responses = operation + ".responses";
+        var errors = Set.of("400", "401", "403", "404", "409", "415", "429", "500", "503");
+        assertEquals(errors.size() + 1, docs.read(responses, Map.class).size());
+        String schema = ".content['application/json'].schema['$ref']";
+        assertEquals("#/components/schemas/JobStatusResponse", docs.read(responses + "['200']" + schema));
+        assertEquals(Set.of("Cache-Control"), docs.read(responses + "['200'].headers", Map.class).keySet());
+        assertEquals("no-store", docs.read(responses + "['200'].headers['Cache-Control'].schema.example"));
+        for (String code : errors) {
+            String response = responses + "['" + code + "']";
+            assertEquals(ERROR_SCHEMA_REF, docs.read(response + schema));
+            assertEquals("no-store", docs.read(response + ".headers['Cache-Control'].schema.example"));
+            assertEquals(code.equals("429"), docs.read(response + ".headers", Map.class).containsKey("Retry-After"));
+        }
+        assertEquals("integer", docs.read(responses + "['429'].headers['Retry-After'].schema.type"));
+        assertEquals("JOB_RATE_LIMIT_EXCEEDED.", docs.read(responses + "['429'].description"));
+        assertTrue(docs.read(responses + "['409'].description", String.class).contains("JOB_NOT_CANCELLABLE"));
+        assertTrue(docs.read(responses + "['404'].description", String.class).contains("JOB_NOT_FOUND"));
+    }
+
+    @Test
     void shouldDocumentJobBackpressureAndCacheHeaders() throws Exception {
         var docs = getOpenApi();
-        for (String path : List.of("$.paths['/api/v1/jobs/matrix'].post", "$.paths['/api/v1/jobs/{jobId}'].get")) {
+        for (String path : List.of("$.paths['/api/v1/jobs/matrix'].post", "$.paths['/api/v1/jobs/{jobId}'].get",
+                "$.paths['/api/v1/jobs'].get")) {
             boolean submit = path.endsWith(".post");
             String responses = path + ".responses";
             assertEquals("integer", docs.read(responses + "['429'].headers['Retry-After'].schema.type"));
@@ -615,7 +691,13 @@ class OpenApiDocumentationTest {
                 .contains(submit ? "120 globally" : "600 times globally"));
             String success = submit ? "202" : "200";
             assertEquals("no-store", docs.read(responses + "['" + success + "'].headers['Cache-Control'].schema.example"));
-            for (String code : List.of("400", "401", "403", submit ? "413" : "404", "415", "429", "500", "503")) {
+            var codes = new java.util.ArrayList<>(List.of("400", "401", "403", "415", "429", "500", "503"));
+            if (path.equals("$.paths['/api/v1/jobs'].get")) {
+                assertFalse(docs.read(responses, Map.class).containsKey("404"));
+            } else {
+                codes.add(submit ? "413" : "404");
+            }
+            for (String code : codes) {
                 String response = responses + "['" + code + "']";
                 assertEquals(ERROR_SCHEMA_REF, docs.read(response + ".content['application/json'].schema['$ref']"));
                 assertEquals("no-store", docs.read(response + ".headers['Cache-Control'].schema.example"));
@@ -636,6 +718,8 @@ class OpenApiDocumentationTest {
             "$.paths['/api/v1/crypto/operations'].get",
             "$.paths['/api/v1/crypto/statistics'].get",
             "$.paths['/api/v1/jobs/matrix'].post",
+            "$.paths['/api/v1/jobs/{jobId}/cancel'].post",
+            "$.paths['/api/v1/jobs'].get",
             "$.paths['/api/v1/jobs/{jobId}'].get"
         );
 
@@ -704,6 +788,8 @@ class OpenApiDocumentationTest {
             "$.paths['/api/v1/crypto/operations'].get",
             "$.paths['/api/v1/crypto/statistics'].get",
             "$.paths['/api/v1/jobs/matrix'].post",
+            "$.paths['/api/v1/jobs/{jobId}/cancel'].post",
+            "$.paths['/api/v1/jobs'].get",
             "$.paths['/api/v1/jobs/{jobId}'].get"
         );
 

@@ -82,8 +82,22 @@ public final class JobService {
         return ticket.id();
     }
 
+    public sealed interface Cancellation {
+        record Confirmed(JobSnapshot snapshot) implements Cancellation {}
+        enum Refused implements Cancellation { NOT_FOUND, NOT_CANCELLABLE, UNAVAILABLE, OPERATION_FAILED }
+    }
+
+    public Cancellation cancelOwned(long authenticatedUserId, UUID jobId) {
+        return registry.cancelOwned(authenticatedUserId, jobId, executor::tryCancelQueued);
+    }
+
     public Optional<JobSnapshot> findOwned(long authenticatedUserId, UUID jobId) {
         return registry.findOwned(authenticatedUserId, jobId);
+    }
+
+    public JobPage listOwned(long authenticatedUserId, JobListQuery query) {
+        Objects.requireNonNull(query, "query");
+        return JobPage.from(registry.snapshotsOwned(authenticatedUserId), query);
     }
 
     private void execute(Ticket ticket, MatrixJobCommand command) {

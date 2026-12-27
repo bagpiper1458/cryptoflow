@@ -188,7 +188,7 @@ public class JobApiIntegrationTest {
     }
 
     @Test
-    void rejectsInvalidCredentialsOnBothRoutesWithSafeChallenges() throws Exception {
+    void rejectsInvalidCredentialsOnAllJobRoutesWithSafeChallenges() throws Exception {
         long owner = users.create();
         String valid = users.bearer(owner);
         int offset = valid.lastIndexOf('.') + 1;
@@ -209,7 +209,8 @@ public class JobApiIntegrationTest {
     }
 
     private void unauthorized(String token, String challenge) throws Exception {
-        for (var builder : List.of(submit(BODY), get(ROOT + UUID.randomUUID()))) {
+        for (var builder : List.of(submit(BODY), get(ROOT + UUID.randomUUID()), get("/api/v1/jobs"),
+                post(ROOT + UUID.randomUUID() + "/cancel"))) {
             request(builder, token).andExpect(status().isUnauthorized())
                 .andExpect(header().string("WWW-Authenticate", challenge))
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
@@ -230,8 +231,9 @@ public class JobApiIntegrationTest {
     void unsupportedMethodsAndResourcesRemainForbidden() throws Exception {
         String bearer = users.bearer(users.create());
         String id = ROOT + UUID.randomUUID();
-        for (var builder : List.of(get("/api/v1/jobs"), get(MATRIX), put(MATRIX), patch(id),
-                delete(id), head(id), options(id), post(id + "/cancel"), get(id + "/admin"))) {
+        for (var builder : List.of(get(ROOT), get(MATRIX), put(MATRIX), patch(id),
+                delete(id), head(id), options(id), get(id + "/cancel"), put(id + "/cancel"),
+                delete(id + "/cancel"), post(id + "/retry"), get(id + "/admin"))) {
             request(builder, bearer).andExpect(status().isForbidden())
                 .andExpect(header().string("WWW-Authenticate", "Bearer"));
         }

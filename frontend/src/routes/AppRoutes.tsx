@@ -40,6 +40,8 @@ const HistoryPage = lazy(
   () => import('../pages/HistoryPage')
 )
 
+const JobsPage = lazy(() => import('../pages/JobsPage'))
+
 function withPageLoading(page: ReactNode) {
   return (
     <Suspense fallback={<PageLoading />}>
@@ -94,6 +96,11 @@ export default function AppRoutes() {
           <Route
             path="history"
             element={withPageLoading(<HistoryPage />)}
+          />
+
+          <Route
+            path="jobs"
+            element={withPageLoading(<JobsPage />)}
           />
         </Route>
       </Route>

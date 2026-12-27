@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { jobsPath, sampleJob, unknownJobId } from './helpers/jobs.ts'
 
 test.describe('Public navigation', () => {
   test('renders the homepage and unauthenticated navigation', async ({
@@ -14,6 +15,9 @@ test.describe('Public navigation', () => {
     ).toBeVisible()
 
     const header = page.getByRole('banner')
+
+    await expect(page.getByRole('link', { name: 'Jobs', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('navigation', { name: 'Workspace navigation' })).toHaveCount(0)
 
     const navigation = header.getByRole('navigation', {
       name: 'Public navigation',
@@ -377,6 +381,7 @@ test.describe('Protected routes without authentication', () => {
     '/encrypt',
     '/decrypt',
     '/history',
+    '/jobs',
   ]
 
   for (const route of protectedRoutes) {
@@ -409,6 +414,8 @@ test.describe('Backend authorization without authentication', () => {
     '/api/v1/users/me',
     '/api/v1/crypto/operations?page=0&size=5',
     '/api/v1/crypto/statistics',
+    jobsPath,
+    `${jobsPath}/${unknownJobId}`,
   ]
 
   for (const endpoint of protectedGetEndpoints) {
@@ -418,8 +425,23 @@ test.describe('Backend authorization without authentication', () => {
       const response = await request.get(endpoint)
 
       expect(response.status()).toBe(401)
+      if (endpoint.startsWith(jobsPath)) {
+        expect((await response.json()).code).toBe('UNAUTHORIZED')
+      }
     })
   }
+
+  test('rejects unauthenticated matrix submission', async ({ request }) => {
+    const response = await request.post(`${jobsPath}/matrix`, { data: sampleJob })
+    expect(response.status()).toBe(401)
+    expect((await response.json()).code).toBe('UNAUTHORIZED')
+  })
+
+  test('rejects unauthenticated job cancellation', async ({ request }) => {
+    const response = await request.post(`${jobsPath}/${unknownJobId}/cancel`)
+    expect(response.status()).toBe(401)
+    expect((await response.json()).code).toBe('UNAUTHORIZED')
+  })
 
   test('rejects unauthenticated encryption', async ({
     request,

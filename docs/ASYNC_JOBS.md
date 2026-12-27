@@ -2,11 +2,11 @@
 
 ## 1. Overview and Motivation
 
-Step 6.2 lets an authenticated client compare two matrix multiplication
-strategies over a bounded batch of vectors. Submit one command, save the
-returned job URI and poll it until the comparison finishes. This keeps
-the request thread available while limiting how much CPU work can run
-or wait in one application instance.
+Step 6.2 introduced bounded comparisons of two matrix multiplication
+strategies. Step 6.3 adds an owner-scoped list, filters, pagination and
+queued cancellation. Use the [Matrix Jobs workspace](../frontend/README.md#matrix-job-management)
+or the four [REST operations](#5-rest-api-contracts) to submit a batch
+and inspect its outcome. Computation runs on dedicated workers.
 
 ## 2. Design Decisions and Scope
 
@@ -33,27 +33,35 @@ external broker or automatic retry. Restart discards the entire job history.
 
 ### 3.1 Request Processing
 
-The diagram follows the two matched job routes. A filter can reject a
-request before it reaches the next stage.
+Four endpoints share two request budgets. Each filter can reject a request
+before it reaches the next stage.
 
 ```mermaid
 flowchart TD
-    A[Job request] --> G[Global route rate limit]
+    A[Job request] --> G[Global SUBMIT or POLL window]
     G --> B[Bearer JWT authentication and user lookup]
     B --> Z[AuthorizationFilter]
-    Z --> U[Per-user route rate limit]
-    U --> V[Check query and headers, bound POST body]
+    Z --> U[Owner window for the same budget]
+    U --> V[Endpoint-specific query, headers and body checks]
     V --> C[JobController]
-    C -->|POST parse command| S[JobService.submit]
-    C -->|GET validate UUID| F[JobService.findOwned]
+    C -->|POST matrix| S[JobService.submit]
+    C -->|GET collection| L[JobService.listOwned]
+    C -->|GET by UUID| F[JobService.findOwned]
+    C -->|POST cancel| X[JobService.cancelOwned]
     F --> R[JobRegistry]
+    L -->|Copy visible snapshots under lock| R
+    R -->|List snapshots after unlock| P1[Filter, sort and page]
+    X -->|Capture candidate and later reconcile| R
+    X -->|Try exact removal outside registry lock| E[BoundedJobExecutor]
     S -->|Reserve and later bind or roll back| R
-    S -->|Submit outside registry lock| E[BoundedJobExecutor]
+    S -->|Submit outside registry lock| E
     E --> W[Worker calls JobService.execute]
     W -->|Check dispatch deadline and record start| R
     W -->|If started| P[MatrixJobProcessor]
     P -->|Return result or throw| W
     W -->|Publish pending outcome| R
+    R -->|Inspect completed handles outside lock| H[Future outcome]
+    H -->|Revalidate identity and publish under lock| R
     D[JobService shutdown] -->|Stop admission| R
     D -->|Shut down pool| E
     E -->|ShutdownReport| D
@@ -72,9 +80,9 @@ waiting for the calculation.
 | Component | Responsibility |
 |---|---|
 | [JobController](../src/main/java/io/github/bagpiper1458/cryptoflow/controller/JobController.java) | Map the verified principal, parse bounded input and return public DTOs |
-| [JobService](../src/main/java/io/github/bagpiper1458/cryptoflow/job/JobService.java) | Coordinate reservation, submission, worker outcomes and shutdown |
+| [JobService](../src/main/java/io/github/bagpiper1458/cryptoflow/job/JobService.java) | Coordinate reservation, submission, reads, cancellation, worker outcomes and shutdown |
 | [JobRegistry](../src/main/java/io/github/bagpiper1458/cryptoflow/job/JobRegistry.java) | Protect ownership, quotas, transitions, snapshots and expiry |
-| [BoundedJobExecutor](../src/main/java/io/github/bagpiper1458/cryptoflow/job/BoundedJobExecutor.java) | Admit tasks, identify each submission and report shutdown |
+| [BoundedJobExecutor](../src/main/java/io/github/bagpiper1458/cryptoflow/job/BoundedJobExecutor.java) | Admit tasks, remove exact queued submissions and report shutdown |
 | [MatrixJobProcessor](../src/main/java/io/github/bagpiper1458/cryptoflow/job/MatrixJobProcessor.java) | Generate fixtures, compare results and check execution limits |
 
 ## 4. Matrix Verification Workload
@@ -116,8 +124,18 @@ correctness, so the processor tests also use independent reference calculations.
 ### 5.1 Authentication Requirements
 
 Use an authenticated session in Swagger UI under **Asynchronous Jobs**.
-Both requests require a valid bearer JWT. These examples omit credentials
+All four operations require a bearer JWT. These examples omit credentials
 and use a synthetic UUID. Use the URI returned by your own submission.
+
+| Method | Path | Success | Budget |
+|---|---|---|---|
+| POST | `/api/v1/jobs/matrix` | 202, job ID and type, `Location` | SUBMIT |
+| GET | `/api/v1/jobs` | 200, `JobPageResponse` | POLL |
+| GET | `/api/v1/jobs/{jobId}` | 200, `JobStatusResponse` | POLL |
+| POST | `/api/v1/jobs/{jobId}/cancel` | 200, confirmed `CANCELLED` snapshot | SUBMIT |
+
+These four belong to the nine JWT-protected operations in the
+[12-endpoint API](../README.md#rest-api). Three operations are public.
 
 ### 5.2 Submit a Matrix Verification Job
 
@@ -154,12 +172,13 @@ Hex letter case is immaterial.
 
 ### 5.4 Request Validation
 
-Both routes reject query strings. Supply one `application/json` content
-type, optionally with UTF-8 charset. GET may omit it. Omit
-`Content-Encoding` or use a single `identity` value. Repeated or ambiguous
-content headers and compressed requests are unsupported.
+Only the collection GET accepts a query string. Listing and cancellation
+require an empty body. Submission requires one `application/json` content
+type, optionally with UTF-8 charset. The other operations may omit it.
+Omit `Content-Encoding` or use a single `identity` value. Repeated or
+ambiguous content headers and compressed requests are unsupported.
 
-The [request parser](../src/main/java/io/github/bagpiper1458/cryptoflow/validation/MatrixJobRequestParser.java)
+The [submission parser](../src/main/java/io/github/bagpiper1458/cryptoflow/validation/MatrixJobRequestParser.java)
 accepts a single UTF-8 JSON object with each field exactly once. Names and
 enum values are case-sensitive. Missing, null, unknown or duplicate fields,
 extra JSON, decimals and quoted integers fail before reservation. No owner,
@@ -199,6 +218,65 @@ omits null fields. Terminal timestamps are `completedAt` and `expiresAt`.
 | `FAILED` | Terminal timestamps, `error` (`JobFailure`) and `startedAt` if started |
 | `CANCELLED` | Terminal timestamps and `startedAt` if started |
 
+### 5.6 List Owned Jobs
+
+```http
+GET /api/v1/jobs?page=0&size=10&status=RUNNING HTTP/1.1
+```
+
+| Parameter | Default | Accepted values |
+|---|---|---|
+| `page` | 0 | 0–31, zero-based |
+| `size` | 10 | 1–32 |
+| `status` | Omitted for all states | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` |
+
+The [raw query parser](../src/main/java/io/github/bagpiper1458/cryptoflow/validation/JobListQueryParser.java)
+accepts at most 256 ASCII characters. Use each key at most once, with
+nonempty values and `&` separators. Unknown keys, owner or sort overrides,
+percent encoding, signed numbers, leading zeros and lower-case states fail
+validation. Omit the query entirely to use all defaults.
+
+An owner with one queued job and no running jobs receives this filtered page.
+
+```json
+{
+  "jobs": [],
+  "page": 0,
+  "size": 10,
+  "totalElements": 0,
+  "totalPages": 0,
+  "hasNext": false,
+  "activeCount": 1
+}
+```
+
+Each row uses the same `JobStatusResponse` as detail retrieval.
+`totalElements`, `totalPages` and `hasNext` describe the filtered set.
+`activeCount` counts **all visible queued and running jobs for this owner**
+before filtering or pagination. A valid offset beyond the last result
+returns 200 with the requested page and size, an empty array, the actual
+totals and `hasNext: false`. See [snapshot ordering](#76-owner-scoped-collection-snapshots).
+
+### 5.7 Cancel a Queued Job
+
+```http
+POST /api/v1/jobs/00000000-0000-4000-8000-000000000001/cancel HTTP/1.1
+Content-Length: 0
+```
+
+Send no query or body. HTTP 200 confirms a `CANCELLED` snapshot. Repeating
+the request while that outcome is retained returns the original timestamps
+and does not extend the five-minute lifetime. Cancellation never creates
+another job or returns a `Location` header.
+
+A `QUEUED` snapshot cannot guarantee removal. A worker may already have
+taken the task. A 409 means cancellation could not be confirmed or the
+job is running, succeeded or failed. Read the current snapshot before
+deciding what to do next. Both detail and cancel return the same generic
+404 for an unknown, expired or foreign UUID. During shutdown these lookup
+and existing-state decisions still apply. A closed registry refuses a
+new cancellation claim on otherwise eligible queued work with 503.
+
 ## 6. Job Lifecycle
 
 ### 6.1 State Transition Diagram
@@ -208,10 +286,10 @@ stateDiagram-v2
     [*] --> QUEUED : Accepted
     QUEUED --> RUNNING : Dispatch within budget
     QUEUED --> FAILED : Queue timeout or abnormal completion before start
-    QUEUED --> CANCELLED : Drained before dispatch
+    QUEUED --> CANCELLED : Confirmed public removal or shutdown drain
     RUNNING --> SUCCEEDED : Comparison completed
     RUNNING --> FAILED : Execution timeout or failure
-    RUNNING --> CANCELLED : Worker stopped after interruption
+    RUNNING --> CANCELLED : Internal interruption observed and task completion confirmed
     SUCCEEDED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
@@ -236,7 +314,7 @@ sequenceDiagram
     S->>R: reserve(owner)
     R->>R: Under lock check capacity and insert private ticket
     R-->>S: Ticket after releasing lock
-    S->>E: submit(task)
+    S->>E: Submit outside registry lock
     alt Rejected by executor
         E-->>S: RejectedExecutionException
         S->>R: reject(ticket) removes reservation
@@ -244,18 +322,24 @@ sequenceDiagram
     else Accepted
         par Worker may finish first
             E->>W: Dispatch task
-            W->>R: start(ticket) checks queue time
+            W->>R: Check queue deadline and record start or pending timeout
             opt Started within budget
                 W->>W: Compute outside registry lock
                 W->>R: Publish pending outcome
             end
             W-->>E: Task body exits
+            E->>E: Complete Future
         and Submitter receives handle
             E-->>S: TaskHandle
             S->>R: bind(ticket, handle) and refresh
             S-->>C: Return job UUID
         end
-        Note over R,E: Binding or a later refresh confirms completion
+        Note over R,E: A bind or later refresh can observe the completed handle
+        opt Handle reports done
+            R->>E: Inspect Future with zero wait outside registry lock
+            E-->>R: Actual outcome
+            R->>R: Under lock recheck entry and handle before publication
+        end
     end
 ```
 
@@ -269,6 +353,43 @@ covers both handle association orders.
 The registry keeps pending outcomes private until completion is confirmed.
 It then clears the handle and pending reference. Expiration removes a
 terminal entry without introducing a sixth state.
+
+### 6.5 Queued Cancellation and Dispatch Races
+
+```mermaid
+sequenceDiagram
+    participant S as JobService
+    participant R as JobRegistry
+    participant E as BoundedJobExecutor
+    participant O as Concurrent reader
+    S->>R: cancelOwned with verified owner and UUID
+    R->>R: Under lock capture eligible entry, ticket, owner and handle
+    R->>E: Outside registry lock validate handle and try exact removal
+    alt Removal wins
+        E->>E: Free queue slot and publish PUBLIC_REMOVAL
+        E->>E: Call cancel(false) and check actual Future outcome
+        opt Cancellation unconfirmed and Future still incomplete
+            E->>E: Complete removed task exceptionally
+        end
+        opt Reader observes completion before initiator reconciles
+            O->>R: Refresh list or detail
+            R->>E: Inspect completed Future outside lock
+            E-->>R: Outcome and origin
+            R->>R: Revalidate probe and publish once under lock
+        end
+        E-->>R: Confirmed cancellation or removal failure
+    else Dispatch wins
+        E-->>R: No queue removal
+        R->>R: Refresh actual outcome without interrupting worker
+    end
+    R->>R: Recheck candidate under lock and preserve first terminal outcome
+    R-->>S: Confirmed snapshot or refusal
+```
+
+This sequence follows an eligible candidate. A dispatched task can still
+appear queued until the worker calls `start`. If cancellation requests
+overlap, one can see a conflict before the winner confirms the outcome.
+A later retry can then return the retained cancellation.
 
 ## 7. Thread Safety and Atomic Admission
 
@@ -303,10 +424,50 @@ and refreshes the registry, covering completion before `submit` returns.
 
 A refresh collects done handles under the lock and inspects them outside it
 with `await(Duration.ZERO)`. It checks the entry and handle identities again
-under the lock before applying the outcome. A cancelled handle identifies a
-drained submission. An exceptional task or missing outcome yields
-`EXECUTION_FAILED`. A timeout or interrupted observation leaves completion
-for another refresh and preserves interruption when applicable.
+under the lock before applying the outcome. An exceptional task or missing
+outcome yields `EXECUTION_FAILED`. A timeout or interrupted observation
+leaves completion for another refresh and preserves interruption when
+applicable. A done handle alone says nothing about pool termination.
+
+### 7.6 Owner-Scoped Collection Snapshots
+
+After refreshing completions, the registry expires old outcomes and copies
+visible snapshots for the authenticated owner under one lock. Unbound
+reservations remain private. Outside the lock, [JobPage](../src/main/java/io/github/bagpiper1458/cryptoflow/job/JobPage.java)
+uses this immutable collection for all counts, filtering and pagination.
+It orders by `submittedAt` descending, then canonical UUID string descending.
+DTO mapping and serialization also happen outside the lock. A later request
+takes a new snapshot. Inserts, status changes and expiry can shift offsets,
+so traversing pages during changes may repeat or miss jobs.
+
+### 7.7 Cancellation Identity and Provenance
+
+The registry releases its lock after selecting a candidate. The executor
+checks the handle's executor identity and exact submission reference.
+Only a successful `pool.remove(task)` gives the caller exclusive removal
+ownership. This frees a queue slot immediately and prevents processor
+execution for that submission. A failed removal triggers re-observation
+and cannot by itself cancel anything. Public cancellation never interrupts
+a worker.
+
+The exclusive remover publishes a volatile origin before Future cancellation.
+`PUBLIC_REMOVAL` identifies public removal and `SHUTDOWN_DRAIN` identifies
+work returned by `shutdownNow()`. A reader checks the actual Future outcome
+before using the origin. The initiator checks entry, ticket and owner again,
+and the exact handle if still active. Observers check the entry and handle.
+The first valid terminal publication clears the handle and releases active
+quota once. For public cancellation that publication sets the retention
+clock. Retained capacity stays occupied until expiry and cleanup.
+
+### 7.8 Exceptional Removal and Reconciliation
+
+If `cancel(false)` throws after removal, the executor checks whether the
+Future already confirms cancellation. If it remains incomplete, the executor
+attempts exceptional completion. Without confirmed cancellation the removed
+job becomes `FAILED` with `EXECUTION_FAILED` and the initiating operation
+reports 500 `JOB_OPERATION_FAILED`. No work is requeued. A confirmed
+cancellation already observed by another reader keeps its original outcome.
+This fallback applies only after exclusive removal.
 
 ## 8. Resource Limits and Backpressure
 
@@ -341,24 +502,25 @@ metadata and owner occupancy independently of executor admission.
 ### 8.3 Request Body Limits
 
 [JobRequestFilter](../src/main/java/io/github/bagpiper1458/cryptoflow/security/JobRequestFilter.java)
-rejects a raw query string without parsing form parameters or reading the body.
-For POST it rejects a declared length over **4,096 bytes**, then reads at
-most 4,097 bytes to detect overflow even for unknown-length or chunked
-input. Whitespace counts. MVC parses only the bounded request attribute.
-A missing attribute fails closed with HTTP 500. Existing AES-GCM inputs
-retain their own limits.
+checks the raw query without servlet form parsing. For matrix submission
+it rejects a declared length over **4,096 bytes**, then reads at most 4,097
+bytes to detect overflow even with chunked input. Whitespace counts.
+MVC parses only the bounded request attribute. For listing and cancellation
+the filter rejects positive lengths immediately and otherwise reads at most
+one byte to detect a nonempty body. Missing required validation attributes
+fail closed with HTTP 500. AES-GCM inputs retain their own limits.
 
 ### 8.4 Global and Per-User Rate Limits
 
 [JobRateLimiter](../src/main/java/io/github/bagpiper1458/cryptoflow/security/JobRateLimiter.java)
-uses separate rolling 60-second windows per route. Each layer reads a
+uses two shared rolling 60-second windows at each layer. Each layer reads a
 monotonic clock under its lock and atomically admits up to the available
 budget, including bursts.
 
-| Route | Global per JVM | Per authenticated owner |
+| Shared budget | Global per JVM | Per authenticated owner |
 |---|---:|---:|
-| Submit | 120 | 10 |
-| Poll | 600 | 60 |
+| SUBMIT (submission and cancellation) | 120 | 10 |
+| POLL (list and detail) | 600 | 60 |
 
 An attempt admitted by a layer consumes that slot even if a later layer
 rejects it. Invalid credentials can consume global capacity. Malformed input
@@ -370,8 +532,9 @@ are idle. At 1,024 live owner keys a new owner receives HTTP 503.
 
 A client encountering a rate limit should respect `Retry-After`. Active
 quota recovers as jobs finish, retained capacity as results expire, and
-queue capacity as workers dispatch tasks. Each new POST can create another
-job. Avoid blindly resubmitting after an uncertain network outcome.
+queue capacity on dispatch or removal. Each successful matrix submission
+creates a job. Check the list after an uncertain network outcome before
+submitting again.
 
 ## 9. Authentication and Ownership Isolation
 
@@ -384,7 +547,7 @@ subject. The authentication converter checks that the user still exists.
 ### 9.2 Owner-Scoped Access
 
 The controller derives the owner exclusively from the verified subject.
-`findOwned` checks the owner even for a known UUID. Request headers, query
+`findOwned`, `listOwned` and `cancelOwned` enforce ownership. Request headers, query
 parameters and body fields cannot override ownership. A different valid
 token for the same account shares its limits.
 
@@ -424,18 +587,24 @@ For example, an inaccessible job returns HTTP 404 with this body.
 | HTTP | Code | Cause |
 |---:|---|---|
 | 400 | `MALFORMED_REQUEST` | Invalid UTF-8, JSON syntax, token type, unknown or duplicate field, or trailing data |
-| 400 | `VALIDATION_FAILED` | Missing or null field, unsupported value, query string or malformed job UUID |
+| 400 | `VALIDATION_FAILED` | Missing or null field, unsupported value, invalid query, forbidden body or malformed job UUID |
 | 400 | `INVALID_AUTHENTICATION_REQUEST` | Invalid bearer authentication request |
 | 401 | `UNAUTHORIZED` | Missing or invalid credentials, including an expired token |
 | 403 | `FORBIDDEN` | Authorization denied |
 | 404 | `JOB_NOT_FOUND` | Unknown, expired or owned by someone else |
+| 409 | `JOB_NOT_CANCELLABLE` | Cancellation could not be confirmed or the job is no longer eligible |
 | 413 | `JOB_REQUEST_TOO_LARGE` | Submission exceeds 4,096 bytes |
 | 415 | `JOB_UNSUPPORTED_MEDIA_TYPE` | Unsupported or ambiguous content type or encoding |
 | 429 | `JOB_RATE_LIMIT_EXCEEDED` | Global or owner request budget exhausted |
-| 429 | `JOB_ACTIVE_LIMIT_EXCEEDED` | Owner active quota exhausted |
-| 429 | `JOB_RETAINED_LIMIT_EXCEEDED` | Owner retention quota exhausted |
+| 429 | `JOB_ACTIVE_LIMIT_EXCEEDED` | Submission would exceed the owner's active quota |
+| 429 | `JOB_RETAINED_LIMIT_EXCEEDED` | Submission would exceed the owner's retained quota |
 | 503 | `JOB_SERVICE_UNAVAILABLE` | Registry capacity, executor saturation, shutdown or full limiter storage |
 | 500 | `JOB_OPERATION_FAILED` | Unexpected handled infrastructure or request processing failure |
+
+Only submission checks job quotas and the 4,096-byte JSON limit.
+Cancellation shares the request budget but reserves no additional job.
+The [request rules](#54-request-validation) apply after authentication,
+authorization and owner rate admission.
 
 ### 10.2 Job Failure Outcomes
 
@@ -459,7 +628,7 @@ no retry estimate. Only a successful submission provides `Location`.
 
 The 30-second budget starts at reservation. At dispatch, elapsed time of
 30 seconds or more yields `QUEUE_TIMEOUT` without starting computation.
-An overdue task can remain queued and occupy capacity until dispatch.
+An overdue task still occupies capacity until dispatch, removal or drain.
 
 ### 11.2 Cooperative Execution Deadline
 
@@ -479,7 +648,7 @@ from timestamp ordering.
 Terminal retention lasts five minutes from the recorded outcome, including
 time before a later handle refresh. `expiresAt` is the recorded completion
 time plus five minutes. Expired results are inaccessible. Physical removal
-can happen later during reservation, lookup or shutdown reconciliation.
+can happen later during reservation, lookup, listing, cancellation or shutdown.
 No per-job timer runs and active entries are never evicted to free space.
 
 ## 12. Shutdown and Resource Cleanup
@@ -502,8 +671,10 @@ callers retain their interrupt status.
 ### 12.3 Never-Started Task Reconciliation
 
 The service consumes `ShutdownReport.neverStartedTasks()` and matches
-individual handles to reservations. Reconciliation records the drain time
-once. A late bind can still recognize a cancelled handle. Repeated reports
+individual handles to reservations, excluding public removals. A drain and
+a public remover cannot both take the same queue element. Reconciliation
+records the drain time once. A late bind can still recognize a drained
+Future by its outcome and origin. Repeated reports
 do not release quotas twice. Running jobs retain active capacity until
 their execution ends and completion is confirmed.
 
@@ -526,7 +697,7 @@ submissions across restarts.
 ### 13.1 Test Suite Inventory
 
 Run the [focused and combined Maven selectors](TESTING.md#asynchronous-job-suites)
-with JDK 21 and Docker. The 19 classes cover 94 executor and service cases,
+with JDK 21 and Docker. At Step 6.2 the 19 classes covered 94 executor and service cases,
 144 API and OpenAPI cases and 14 additional concurrency cases. These 252
 cases include 12 existing OpenAPI tests, giving 240 new backend cases.
 
@@ -540,7 +711,8 @@ tests cover both shapes at all four dimensions and a maximum-size batch.
 ### 13.3 HTTP and Transport Integration
 
 MockMvc checks JWT access, alternate routes, mixed rate limits and response
-headers. Embedded Tomcat accepts a valid 4,096-byte chunked submission and
+headers. Embedded Tomcat checks empty-body rules for listing and cancellation,
+including chunked rejection. It accepts a valid 4,096-byte chunked submission and
 rejects 4,097 bytes. The [HTTP capacity test](../src/test/java/io/github/bagpiper1458/cryptoflow/job/JobCapacityHttpIntegrationTest.java)
 uses ten users and gates two running jobs with 16 waiting. It verifies
 cross-owner 404s, saturation 503, active quota 429 and working synchronous
@@ -553,20 +725,29 @@ excludes both rejected commands. Database fixtures use isolated MariaDB.
 On 2026-12-25 [Step 6.2.7](TESTING.md#phase-62-local-verification) passed
 564 backend tests in 52 suites, including the 73 Step 6.1 cases, 192 Vitest
 tests in eight files and 75 Playwright tests in seven specs. These 831
-distinct cases are local results. Browser tests exercise the existing UI.
+distinct cases were local results. Browser tests then covered the pre-Jobs UI.
 
 ### 13.5 Coverage and Benchmark Compatibility
 
-All six gates passed, including [JaCoCo](TESTING.md#phase-62-jacoco-results)
+At Step 6.2 all six gates passed, including [JaCoCo](TESTING.md#phase-62-jacoco-results)
 line coverage of 95.99% and branch coverage of 91.22%. The [benchmark profile](TESTING.md#jmh-compatibility)
 passed the same backend tests. Five methods and 12 smoke configurations
 verified runner compatibility. Archived performance data stayed unchanged.
+
+### 13.6 Step 6.3 Local Verification
+
+On 2026-12-27 (UTC+08:00) the [local regression](TESTING.md#phase-63-local-verification)
+passed 1,068 distinct cases and six gates. The original 19 classes now
+cover 272 cases. Four listing and four cancellation classes bring the
+combined run to 346/346 in 27 classes. Three separate 18/18 cancellation
+runs repeat cases already included. See the [concurrency evidence](CONCURRENCY.md#step-63-listing-and-cancellation-concurrency)
+for the boundaries of the race tests.
 
 ## 14. Known Limitations
 
 ### 14.1 In-Memory Storage
 
-There is no durable job history, public cancellation, listing or pagination.
+Listing and pagination cover only the current owner's visible in-memory jobs.
 Save the URI while the job is available. Expiry and restart can both yield 404.
 
 ### 14.2 Single-Instance Deployment
@@ -576,7 +757,8 @@ coordination, exactly-once guarantee or durable recovery.
 
 ### 14.3 Cooperative Cancellation
 
-Slow or uncooperative code can outlive the execution or shutdown budget.
+Public cancellation stops at queue removal. Running jobs have no public
+cancellation operation. Slow or uncooperative code can outlive the execution or shutdown budget.
 A worker can remain occupied while a deadline is pending observation.
 
 ### 14.4 Resource Protection Boundaries
@@ -594,14 +776,14 @@ load tolerance, resilience to outages or readiness for public deployment.
 
 ### 15.1 Step 6.3 Integration Boundaries
 
-The [React application](../frontend/README.md#backend-api-integration)
-has no job management UI. Step 6.3 requires separate requirements and
-approval before frontend integration.
+Step 6.3 delivered the protected [React workspace](../frontend/README.md#matrix-job-management),
+owner-scoped listing, status filtering, pagination and queued cancellation.
+The browser coordinates reads within a mounted page only.
 
 ### 15.2 Extended Job Management
 
-Listing, pagination and user-initiated cancellation would require decisions
-about access control, races, retention and client behavior.
+Running-task cancellation and durable history would require separate
+decisions about safe termination, ownership and retention.
 
 ### 15.3 Long-Term Reliability Improvements
 

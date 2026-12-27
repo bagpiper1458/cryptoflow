@@ -63,12 +63,16 @@ public class OpenApiSecurityConfiguration {
                 .addProperty("dimension", dimension);
 
             Operation submit = openApi.getPaths().get("/api/v1/jobs/matrix").getPost();
+            Operation list = openApi.getPaths().get("/api/v1/jobs").getGet();
             Operation poll = openApi.getPaths().get("/api/v1/jobs/{jobId}").getGet();
-            documentJobOperation(submit, true);
-            documentJobOperation(poll, false);
+            Operation cancel = openApi.getPaths().get("/api/v1/jobs/{jobId}/cancel").getPost();
+            documentJobOperation(submit, JobOperation.SUBMIT);
+            documentJobOperation(list, JobOperation.LIST);
+            documentJobOperation(poll, JobOperation.DETAIL);
+            documentJobOperation(cancel, JobOperation.CANCEL);
 
             List<Operation> protectedOperations = List.of(
-                submit, poll,
+                submit, list, poll, cancel,
                 openApi.getPaths()
                     .get("/api/v1/crypto/encrypt")
                     .getPost(),
@@ -96,7 +100,10 @@ public class OpenApiSecurityConfiguration {
         };
     }
 
-    private void documentJobOperation(Operation operation, boolean submission) {
+    private enum JobOperation { SUBMIT, LIST, DETAIL, CANCEL }
+
+    private void documentJobOperation(Operation operation, JobOperation kind) {
+        boolean submission = kind == JobOperation.SUBMIT;
         ApiResponses responses = operation.getResponses();
         ApiResponse success = responses.get(submission ? "202" : "200");
         success.addHeaderObject("Cache-Control", new Header().schema(new StringSchema().example("no-store")));
@@ -104,8 +111,13 @@ public class OpenApiSecurityConfiguration {
             success.addHeaderObject("Location", new Header().description("Owner-only job resource URI.")
                 .schema(new StringSchema().format("uri-reference")));
             responses.addApiResponse("413", errorResponse("JOB_REQUEST_TOO_LARGE. Maximum 4096 bytes."));
-        } else {
+        }
+        if (kind == JobOperation.DETAIL || kind == JobOperation.CANCEL) {
             responses.addApiResponse("404", errorResponse("JOB_NOT_FOUND. Unknown, expired or not owned."));
+        }
+        if (kind == JobOperation.CANCEL) {
+            responses.addApiResponse("409", errorResponse(
+                "JOB_NOT_CANCELLABLE. Already dispatched, completed or cancellation not yet confirmed."));
         }
         responses.addApiResponse("400", errorResponse(submission
             ? "VALIDATION_FAILED or MALFORMED_REQUEST." : "VALIDATION_FAILED."));

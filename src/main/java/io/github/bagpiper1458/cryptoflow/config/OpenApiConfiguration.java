@@ -30,7 +30,8 @@ public class OpenApiConfiguration {
                         encryption and decryption using the Java
                         Cryptography Architecture (JCA). Authenticated
                         users can also submit bounded asynchronous
-                        matrix verification jobs and poll their results.
+                        matrix verification jobs, list their own jobs,
+                        poll individual results and cancel queued jobs.
 
                         All cryptographic inputs and outputs are
                         represented using Base64 encoding.

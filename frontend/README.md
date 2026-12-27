@@ -1,6 +1,8 @@
 # CryptoFlow Frontend
 
-The web interface for the CryptoFlow cryptographic processing and benchmarking platform, including a public JMH benchmark dashboard and route-based lazy loading.
+CryptoFlow provides an authenticated workspace for AES-GCM operations,
+personal history and [matrix jobs](#matrix-job-management), alongside a
+public dashboard for archived JMH measurements.
 
 ## Tech Stack
 
@@ -53,12 +55,14 @@ e2e/
 ├── helpers/
 │   ├── auth.ts
 │   ├── crypto.ts
+│   ├── jobs.ts
 │   └── operations.ts
 ├── smoke.spec.ts
 ├── public-routes.spec.ts
 ├── authentication.spec.ts
 ├── crypto.spec.ts
 ├── dashboard-history.spec.ts
+├── jobs.spec.ts
 ├── user-isolation.spec.ts
 └── responsive.spec.ts
 playwright.config.ts
@@ -75,11 +79,14 @@ src/
 │   ├── statusApi.ts
 │   ├── authApi.ts
 │   ├── cryptoApi.ts
+│   ├── jobApi.ts
+│   ├── jobErrors.ts
 │   └── userApi.ts
 ├── types/            # API contracts
 │   ├── api.ts
 │   ├── auth.ts
 │   ├── crypto.ts
+│   ├── jobs.ts
 │   └── user.ts
 ├── components/       # Reusable UI components
 │   ├── AuthForm.tsx
@@ -100,6 +107,7 @@ src/
 │   │   ├── StatCard.tsx
 │   │   ├── OperationDistribution.tsx
 │   │   └── RecentActivity.tsx
+│   ├── jobs/          # Form, filters, list, badge, details and pagination
 │   └── history/
 │       ├── OperationTable.tsx
 │       └── Pagination.tsx
@@ -109,12 +117,17 @@ src/
 ├── hooks/
 │   ├── useAuth.ts
 │   ├── useDashboard.ts
+│   ├── useJobs.ts
+│   ├── useJobActions.ts
+│   ├── useJobPolling.ts
 │   └── useOperationHistory.ts
 ├── layouts/          # Public and authenticated page shells
 │   ├── PublicLayout.tsx
 │   └── WorkspaceLayout.tsx
 ├── pages/            # Route-specific page components
 │   ├── DashboardPage.test.tsx
+│   ├── JobsPage.tsx
+│   ├── JobsPage.test.tsx
 │   └── HistoryPage.test.tsx
 ├── routes/
 │   ├── AppRoutes.tsx
@@ -123,6 +136,7 @@ src/
 │   ├── setup.ts
 │   └── mocks/
 │       ├── handlers.ts
+│       ├── jobHandlers.ts
 │       └── server.ts
 ├── utils/
 │   ├── cryptoValidation.ts
@@ -154,6 +168,7 @@ V8 source coverage.
 | `/encrypt` | Encryption | AES-128-GCM text encryption form | Authenticated |
 | `/decrypt` | Decryption | AES-128-GCM payload decryption form | Authenticated |
 | `/history` | Operation History | Personal statistics and server-side paginated operation metadata | Authenticated |
+| `/jobs` | Matrix Jobs | Submit, browse, inspect and cancel queued verification jobs | Authenticated |
 | `/benchmarks` | Performance Benchmarks | Archived JMH charts, amortization and allocation analysis | Public |
 | `*` | Not Found | Client-side 404 page | Public |
 
@@ -162,8 +177,8 @@ Production hosting must support SPA history fallback for frontend routes while p
 
 ## Route-based Lazy Loading and Bundle Optimization
 
-- Home and Not Found remain eagerly imported; Login, Register, Dashboard,
-  Encryption, Decryption, History and Benchmarks use React `lazy(() => import(...))`.
+- Home and Not Found remain eager. The eight lazy pages are Login, Register,
+  Dashboard, Encryption, Decryption, History, Jobs and Benchmarks.
 - Each lazy route is wrapped in a route-level `Suspense` boundary in
   `AppRoutes.tsx`. The shared `PageLoading.tsx` component uses an accessible
   status message and a reduced-motion-aware loading indicator.
@@ -172,15 +187,28 @@ Production hosting must support SPA history fallback for frontend routes while p
   and session ownership are preserved across route transitions.
 - Vite automatically extracts route-specific and shared dependencies, including
   the shared Recharts chart chunk and common authentication and crypto forms.
-  No new dependency, manual chunk configuration, warning-limit change,
-  backend endpoint, or database migration was needed.
+  The original lazy-loading change required no new dependency, manual chunk
+  configuration, warning-limit change, backend endpoint or migration.
 
 A loading fallback does not itself handle a failed dynamic import; a dedicated
 chunk-load error recovery policy and automated tests remain future work.
 Production deployment must preserve SPA routing and provide appropriate asset
 and API hosting; Vite preview is a local verification tool, not production hosting.
 
+### Step 6.3 local bundle observations
+
+The 2026-12-27 production build and ESLint passed. JobsPage retained its
+own lazy chunk. These sizes describe one build and do not measure load time.
+
+| JavaScript | Minified | Gzip |
+|---|---:|---:|
+| Main entry | 341.05 kB | 110.75 kB |
+| JobsPage | 24.94 kB | 8.48 kB |
+| CategoricalChart (largest) | 358.00 kB | 104.16 kB |
+
 ### Before and after bundle measurements
+
+The following measurements and preview checks document the earlier lazy-loading rollout.
 
 | Metric | Before (PR #40 baseline) | After lazy loading |
 |---|---:|---:|
@@ -216,7 +244,7 @@ HTTP 200 and refresh were reported after starting the local backend.
 
 `PublicLayout` renders home, login, registration, benchmarks, and the not-found page. Its header exposes a dashboard link and logout when authenticated.
 
-`ProtectedRoute` wraps `WorkspaceLayout`, which renders dashboard, encryption, decryption, and history. The workspace includes a sidebar with active-route highlighting, a header with user information and logout, route-aware breadcrumbs, and a shared footer. Benchmarks and Back to Home lead to public pages using in-app links; authentication remains in memory across layout changes.
+`ProtectedRoute` wraps `WorkspaceLayout`, which renders dashboard, encryption, decryption, history and matrix jobs. The workspace includes a sidebar with active-route highlighting, a header with user information and logout, route-aware breadcrumbs, and a shared footer. Benchmarks and Back to Home lead to public pages using in-app links; authentication remains in memory across layout changes.
 
 The default Tailwind `lg` breakpoint (1024 CSS pixels) switches between top navigation on smaller screens and a left sidebar on desktop. Navigation is always visible, rather than using a hamburger menu. The workspace uses two navigation columns below the `sm` breakpoint, four columns from `sm` to below `lg`, and a single sidebar column at `lg` and above.
 
@@ -300,6 +328,116 @@ AuthContext -> HistoryPage / HistoryContent (session-keyed)
     -> refresh or retry: fetch history and statistics
 ```
 
+## Matrix Job Management
+
+Open **Jobs** under **RESEARCH**, above Benchmarks. The protected
+`/jobs` route loads [JobsPage](src/pages/JobsPage.tsx) inside
+`WorkspaceLayout` with the breadcrumb **Dashboard / Matrix Jobs**.
+Select a row to open its details on the same page.
+
+### Workspace components
+
+JobsPage mounts [useJobs](src/hooks/useJobs.ts) once and passes state and
+callbacks to the [job components](src/components/jobs). The components do
+not start their own polling streams.
+
+| Component | Purpose |
+|---|---|
+| `MatrixJobForm` | Validate inputs, preserve them on failure and block duplicate submissions |
+| `JobFilters` | Choose All statuses or a single state and the server page size |
+| `JobList` | Distinguish idle, loading, empty, success, stale data and unavailable data |
+| `JobDetails` | Show the full UUID, available timestamps, result or safe failure message and eligible action |
+| `JobStatusBadge` | Display a text label, icon and color in both JobList and JobDetails |
+| `JobPagination` | Use the server totals, page and `hasNext` to bound previous and next |
+
+### Submit and inspect a verification
+
+| Field | Default | Supported values |
+|---|---|---|
+| Matrix type | TOEPLITZ | TOEPLITZ, CIRCULANT |
+| Dimension | 128 | 64, 128, 256, 512 |
+| Vector count | 16 | Integers 1–256 |
+| Fixture | STANDARD_1 | STANDARD_1, IDENTITY |
+
+HTTP 202 supplies an ID and job type. The next read supplies the state,
+which may already be terminal. A successful comparison shows the matrix
+type, dimension, vectors verified and whether all results matched.
+`SUCCEEDED` with `allMatched=false` displays **Completed — Comparison mismatch**.
+A `FAILED` job has a separate execution error. A job cancelled internally
+after starting can have a start time. The UI shows available timestamps in
+local time. Matrix jobs create no AES-GCM history.
+
+### List, filter and select
+
+Choosing **All statuses** omits the status parameter. Other choices are
+`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` and `CANCELLED`. The initial page
+size is 10. Changing the filter or choosing 5, 10, 20 or 32 rows resets
+the page to zero. The server orders and pages a fresh owner snapshot on
+each read. Offsets can shift. A cycle can correct an out-of-range page once.
+
+Selection survives page and filter changes. The reader checks the current
+page, reuses an unexpired selected terminal result when available and fetches
+individual detail only when needed. A confirmed detail 404 clears the
+selection and reconciles the list. A recoverable error can leave the last
+usable data visible with a stale warning.
+
+### Controlled polling and expiration
+
+[useJobPolling](src/hooks/useJobPolling.ts) coordinates one read cycle at
+a time, starting on mount when visible. Manual refresh coalesces with an
+in-flight read. After a successful read, an owner-wide `activeCount` above
+zero schedules the next normal read five seconds later, even on a filtered
+page containing no active rows. Zero stops that periodic schedule. Manual
+refresh, visibility changes, mutations and expiration can still trigger reads.
+
+One timer chooses between normal polling, recovery and the earliest visible
+terminal expiry. It waits at least one second for an overdue expiry and
+remembers checked times to avoid an immediate loop under clock skew.
+The server decides whether a job is still visible. Hiding the document
+clears scheduled polling. Returning to the page respects outstanding
+deadlines. Network errors, timeouts and 503 allow up to three automatic
+read retries after 5, 10 and 20 seconds. Success resets the failure count.
+
+### Mutations and shared request budgets
+
+[useJobActions](src/hooks/useJobActions.ts) guards both mutations
+synchronously. Only a selected `QUEUED` job offers **Cancel job**. Dispatch
+can win the race. The UI waits for the confirmed snapshot and preserves
+its timestamps. A 409 prompts reconciliation with the server. An uncertain
+submission may already have been accepted. Check the list before trying
+again. Aborting a request cannot undo a server operation. Neither POST is
+automatically retried.
+
+The [server budgets](../docs/ASYNC_JOBS.md#84-global-and-per-user-rate-limits)
+pair list with detail (POLL) and submission with cancellation (SUBMIT).
+A rate-limit 429 pauses that budget separately. Manual refresh and
+invalidation respect POLL cooldown. Active and retained quota errors have
+their own messages and do not start a rate cooldown.
+
+[jobErrors](src/api/jobErrors.ts) parses `Retry-After` as delta-seconds.
+Zero is valid and parses to zero milliseconds. Both hooks impose at least
+one second before retry eligibility. A missing, negative or malformed value
+falls back to 60 seconds. An unrepresentable delay blocks automatic recovery.
+Long finite waits use bounded timer slices and recheck a monotonic deadline.
+
+### Session and response isolation
+
+Changes to the query or mutation outcomes invalidate earlier reads.
+Generation checks and abort signals discard stale responses. Changing
+the authenticated user or token replaces the in-memory reader and actions
+during render. Cleanup aborts obsolete requests and clears timers. A 401
+stops polling and the existing provider handles rejection of the current
+session. There is no persistent job cache or cross-tab polling coordination.
+
+### Responsive behavior and accessibility
+
+The layout wraps long IDs, labels form controls and exposes loading and
+error feedback. Keyboard users can select a job, move focus to its details
+and return to the list. Chromium checks included viewport geometry,
+overflow, keyboard focus and accessible names at 1440 × 900, 768 × 1024,
+390 × 844 and 320 × 720. This leaves physical devices, full screen-reader
+support and broader cross-browser behavior unverified.
+
 ## Performance Benchmark Dashboard
 
 - Public `/benchmarks` route displays archived JMH results without login, Spring Boot, MariaDB, or a benchmark-specific API.
@@ -359,10 +497,10 @@ database connection is required to render the benchmark page.
 
 The shared Axios instance uses `/api/v1`, a 10-second timeout, and an `Accept: application/json` header. Vite proxies `/api` to `http://127.0.0.1:8080`, preserving the path. Production hosting will require a separate reverse proxy configuration.
 
-The backend exposes ten REST endpoints. The table covers the eight React
-wrappers. The two [matrix job endpoints](../docs/ASYNC_JOBS.md#5-rest-api-contracts)
-have no frontend client or job management UI. Step 6.3 integration details
-remain open for review.
+The twelve typed wrappers cover all twelve REST operations. The four
+[job contracts](../docs/ASYNC_JOBS.md#5-rest-api-contracts) use
+[jobApi](src/api/jobApi.ts), [typed responses](src/types/jobs.ts) and the
+shared Axios client with abort signals.
 
 | Method | Endpoint (relative to `/api/v1`) | Wrapper | Access |
 |---|---|---|---|
@@ -374,8 +512,12 @@ remain open for review.
 | POST | `/crypto/decrypt` | `decrypt` | Bearer |
 | GET | `/crypto/operations` | `getOperationHistory` | Bearer |
 | GET | `/crypto/statistics` | `getOperationStatistics` | Bearer |
+| POST | `/jobs/matrix` | `submitMatrixJob` | Bearer |
+| GET | `/jobs` | `getJobs` | Bearer |
+| GET | `/jobs/{jobId}` | `getJob` | Bearer |
+| POST | `/jobs/{jobId}/cancel` | `cancelQueuedJob` | Bearer |
 
-The five protected wrappers accept a token explicitly. The authentication provider manages the session and handles current-token 401 responses. All eight endpoint wrappers are connected to the UI. Encryption and decryption wrappers accept optional abort signals, as do the dashboard statistics and history wrappers. TypeScript types do not validate runtime response bodies. `normalizeApiError` normalizes backend JSON errors, HTTP failures, network failures and timeouts. Never log credentials, tokens or cryptographic inputs.
+The nine protected wrappers accept a token explicitly. The authentication provider manages the session and handles current-token 401 responses. All twelve endpoint wrappers are connected to the UI. Encryption and decryption wrappers accept optional abort signals, as do the dashboard statistics and history wrappers. TypeScript types do not validate runtime response bodies. `normalizeApiError` normalizes backend JSON errors, HTTP failures, network failures and timeouts. Never log credentials, tokens or cryptographic inputs.
 
 The homepage checks application liveness on mount and on manual retry, and aborts outstanding status requests during cleanup. It does not continuously poll or check database readiness.
 
@@ -384,7 +526,7 @@ The homepage checks application liveness on mount and on manual retry, and abort
 - Registration and login forms with client-side validation and backend error feedback.
 - React authentication context, provider, and `useAuth` hook.
 - In-memory JWT session and user profile loaded through `GET /api/v1/users/me` after login.
-- Protected routes for dashboard, encryption, decryption, and history; public home and benchmarks.
+- Protected routes for dashboard, encryption, decryption, history and jobs; public home and benchmarks.
 - Authentication-aware navigation, logout, and landing-page action.
 - Session expiry timer with focus and visibility checks; Axios response interceptor clears a session only when HTTP 401 rejects its current bearer token.
 - No access token or password persistence in local or session storage by the application.
@@ -423,7 +565,14 @@ navigate to Benchmarks using an in-app link. Check the entry request, then the
 on-demand benchmark and chart requests. Test the route fallback with slow-network
 emulation, then restore normal throttling.
 
-Nine route scenarios, including the not-found page, have passed reported manual browser checks. Tailwind CSS and Lucide icons render locally. Post-merge routing dependency installation, build and lint passed. Build and lint for the API integration changes were also reported successful. Frontend utility and component integration tests and Playwright browser end-to-end tests are implemented.
+Step 6.3 passed 323 Vitest tests across 17 files, including 84 new
+API and hook cases and 47 new component and page cases. Run the
+[focused checks](../docs/TESTING.md#frontend) from this directory.
+
+The initial routing checks covered nine scenarios, including the not-found
+page. Tailwind CSS and Lucide icons rendered locally. The post-merge
+routing dependency installation, build and lint passed. The earlier API
+integration also passed build and lint.
 
 ### Frontend unit testing with Vitest
 
@@ -525,9 +674,11 @@ payloads are synthetic, not real JWTs or AES-GCM results. Dashboard chart
 rendering is mocked while the real distribution calculation and chart-data
 selection are exercised. Responsive DOM content is checked, but native
 layout, actual clipboard permissions, browser rendering and real backend
-authorization are not established by these mocked tests. Step 5.4
-provides separate real-browser integration tests; further cancellation
-and race-condition regression work remains planned.
+authorization are not established by these mocked tests. The Step 6.3
+JobsPage suite uses real hooks with local MSW handlers to exercise stale
+reads, server-confirmed cancellation, dispatch conflicts and session changes.
+Hook tests use controlled promises and timers. The following table preserves
+the eight-file Step 5.3 inventory.
 
 | Test file (relative to `frontend/src/`) | Passing tests |
 |---|---:|
@@ -570,7 +721,7 @@ not one combined runner.
 
 Step 5.3 broadens the V8 coverage scope to `src/**/*.{ts,tsx}`, excluding
 test/spec files, `src/test/**`, `src/types/**`, and `src/data/**`.
-The V8 report shows:
+The Step 5.3 V8 report showed the following results.
 
 | Scope | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
@@ -597,7 +748,7 @@ instrumented by the V8 report. Coverage is not proof of correctness,
 security or complete browser behavior. The broader
 scope is not directly comparable with Step 5.2's utility-only baseline.
 
-Final local verification: 192/192 frontend tests reported passing,
+Step 5.3 local verification recorded 192/192 frontend tests passing,
 production build and ESLint reported passing after a TypeScript test
 fix, V8 report generated, and tracked Git differences checked with no
 whitespace errors. Coverage output, dependencies, production build
@@ -628,16 +779,22 @@ the React application, the real Spring Boot HTTP API, JWT authentication,
 Flyway migrations and MariaDB persistence. API requests used to seed
 synthetic users/operations also go through the real backend.
 
+The Step 6.3 run included the following eight specs. The jobs helper
+supports real submissions and owner checks. Fast jobs can finish before
+the first read. Playwright did not force a successful queued cancellation
+race. Backend and MSW tests provide the controlled cancellation coverage.
+
 | Spec (relative to `frontend/e2e/`) | Passing tests | Verification |
 |---|---:|---|
 | `smoke.spec.ts` | 2 | Status API via proxy and homepage connectivity |
-| `public-routes.spec.ts` | 17 | Public navigation, static benchmarks, not-found route, protected routes and unauthenticated API rejection |
+| `public-routes.spec.ts` | 22 | Public navigation, static benchmarks, not-found route, protected routes and unauthenticated API rejection |
 | `authentication.spec.ts` | 14 | Registration validation, duplicate username, login/profile, JWT header, SPA redirects, logout, reload and browser storage |
 | `crypto.spec.ts` | 16 | Key generation/visibility, ASCII and Unicode round trips, distinct nonce samples, input rejection, wrong key/AAD, tampering, form cleanup and statistics |
 | `dashboard-history.spec.ts` | 12 | Empty/populated views, distribution, latest five operations, server-side pagination, page size reset, refresh and metadata scope |
 | `user-isolation.spec.ts` | 6 | Per-user statistics and history, pagination, account switching, separate browser contexts and operation ownership |
-| `responsive.spec.ts` | 8 | Public routes at 390/768/1440 CSS pixels, mobile dashboard and crypto, cards/table, overflow and navigation/session preservation |
-| **Total (7 files)** | **75** | **Reported passing** |
+| `jobs.spec.ts` | 3 | Workspace, both matrix types, results, filtering, pagination, refresh, logout and foreign-job isolation |
+| `responsive.spec.ts` | 12 | Navigation, session preservation, overflow, cards/table and four Matrix Jobs viewports including 320 CSS pixels |
+| **Total (8 files)** | **87** | **Passed locally** |
 
 | Automated suite | Tests passing in the Phase 5 regression |
 |---|---:|
@@ -666,7 +823,7 @@ its own named volume. No development database is used by the E2E stack.
 The normal development services use 5173, 8080 and 3306; the backend
 JUnit integration tests use separate Testcontainers databases.
 
-Final local verification reported the full 75-test Playwright suite,
+Phase 5 local verification reported the full 75-test Playwright suite,
 192 Vitest tests, 251 JUnit tests, locked dependency installation, benchmark
 data regeneration (36 configurations / 360 observations), production build,
 ESLint, and Git whitespace and artifact tracking checks passing. The V8
@@ -702,13 +859,14 @@ From `frontend/` (PowerShell):
 npm.cmd ci
 npx.cmd playwright install chromium
 npm.cmd run test:e2e
+npm.cmd run test:e2e -- jobs.spec.ts public-routes.spec.ts responsive.spec.ts
 npm.cmd run test:e2e -- crypto.spec.ts
 npm.cmd run test:e2e:headed
 npm.cmd run test:e2e:ui
 npx.cmd playwright show-report
 ```
 
-Run the first complete suite command for the 75-test regression. The
+Run the first complete suite command for the 87-test regression. The
 remaining commands are optional focused/debug runs and report inspection.
 Use `npm` and `npx` without `.cmd` on Linux/macOS. The HTML report is under
 `frontend/playwright-report/`; Playwright artifacts for failed tests are
@@ -749,12 +907,12 @@ Push to main / Pull request to main / Manual dispatch
     |     Maven clean verify -> JUnit / Testcontainers -> JaCoCo report/check
     |     -> verify nonempty coverage files
     |
-    +-- Frontend Checks (192)
+    +-- Frontend Checks (Vitest discovery)
     |     npm ci -> generate benchmark dataset -> compare tracked dataset
     |     -> Vitest/V8 coverage thresholds -> verify nonempty coverage files
     |     -> TypeScript/Vite production build -> ESLint
     |
-    +-- Playwright E2E Tests (75)
+    +-- Playwright E2E Tests (Playwright discovery)
           npm ci -> install Chromium and Linux dependencies
           -> build Spring Boot JAR -> generate disposable credentials
           -> isolated Compose MariaDB -> Spring Boot readiness
@@ -863,12 +1021,12 @@ for reproducing tests on a workstation.
 
 Step 5.6 enforces coverage in addition to unit and component test success.
 
-| Metric | Prior local baseline | Global minimum |
-|---|---:|---:|
-| Statements | 75.35% | 70% |
-| Branches | 76.98% | 70% |
-| Functions | 62.84% | 60% |
-| Lines | 75.53% | 70% |
+| Metric | Phase 5 | Step 6.3 local | Global minimum |
+|---|---:|---:|---:|
+| Statements | 75.35% | 88.24% | 70% |
+| Branches | 76.98% | 86.56% | 70% |
+| Functions | 62.84% | 81.36% | 60% |
+| Lines | 75.53% | 88.20% | 70% |
 
 The existing `frontend/vitest.config.ts` retains test discovery,
 Node/jsdom configuration, V8 provider, coverage include/exclude
@@ -902,8 +1060,8 @@ Test-Path coverage/coverage-final.json
 Test-Path coverage/lcov.info
 ```
 
-Expected: 192 passing tests, exit code 0 and three existing report
-files. To verify failure behavior without modifying tracked settings:
+Expect 323 passing tests, exit code 0 and three nonempty report files.
+The following diagnostic checks failure behavior without modifying tracked settings.
 
 ```powershell
 npm.cmd run test:coverage -- --coverage.thresholds.statements=100 --coverage.thresholds.branches=100 --coverage.thresholds.functions=100 --coverage.thresholds.lines=100
@@ -1114,12 +1272,19 @@ default 500 kB warning was absent.
 
 ### Testing scope
 
+The [Step 6.3 local regression](../docs/TESTING.md#phase-63-local-verification)
+on 2026-12-27 (UTC+08:00) passed **1,068 distinct cases** across 658 backend,
+323 Vitest and 87 Chromium tests. All six gates passed. Local results are
+independent of PR checks.
+
+#### Phase 6.2 verification history
+
 The [Step 6.2 local regression](../docs/TESTING.md#phase-62-local-verification)
 on 2026-12-25 reran all three layers. **831 distinct tests passed** across
 564 backend cases, 192 Vitest cases in eight files and 75 Chromium cases
 in seven Playwright specs. The production build and ESLint passed. V8
 reproduced 75.35% statements, 76.98% branches, 62.84% functions and 75.53%
-lines. The browser runs cover the existing UI and do not exercise matrix jobs.
+lines. Those browser runs predated the Matrix Jobs UI.
 
 #### Phase 6.1 verification history
 
@@ -1243,5 +1408,11 @@ for backend results and report-generation instructions.
 - [ ] Step 5.7.5 — Confirm final JMH smoke execution record (earlier compatibility passed)
 - [x] Step 5.7.6 — Comprehensive testing documentation ([guide](../docs/TESTING.md))
 - [ ] Step 5.7.7 — Final documentation PR CI, squash merge and post-merge verification
+
+### Step 6.3 local completion
+
+- [x] Typed job clients, session isolation and controlled polling
+- [x] Protected Matrix Jobs workspace with queued cancellation
+- [x] Component and isolated Chromium regression, build, lint and V8 gates
 
 See the [main project documentation](../README.md) for backend architecture, API documentation, and cryptographic benchmark results.
