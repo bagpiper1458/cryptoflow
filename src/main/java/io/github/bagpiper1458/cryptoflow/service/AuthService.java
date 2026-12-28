@@ -8,7 +8,6 @@ import io.github.bagpiper1458.cryptoflow.exception.InvalidRegistrationException;
 import io.github.bagpiper1458.cryptoflow.repository.UserRepository;
 
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -21,17 +20,17 @@ import java.util.Objects;
 public class AuthService {
 
     private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
+    private final PasswordWorkLimiter passwordWorkLimiter;
 
     public AuthService(
             UserRepository userRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordWorkLimiter passwordWorkLimiter) {
 
         this.userRepository =
             Objects.requireNonNull(userRepository);
 
-        this.passwordEncoder =
-            Objects.requireNonNull(passwordEncoder);
+        this.passwordWorkLimiter =
+            Objects.requireNonNull(passwordWorkLimiter);
     }
 
     public RegisterResponse register(RegisterRequest request) {
@@ -45,7 +44,7 @@ public class AuthService {
         }
 
         String passwordHash =
-            passwordEncoder.encode(request.password());
+            passwordWorkLimiter.encode(request.password());
 
         User user = new User(
             username,

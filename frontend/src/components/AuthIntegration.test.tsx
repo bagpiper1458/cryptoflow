@@ -23,6 +23,7 @@ import {
   MemoryRouter,
   Route,
   Routes,
+  useLocation,
 } from 'react-router'
 
 import { http, HttpResponse } from 'msw/http'
@@ -107,12 +108,27 @@ function TestDashboard() {
   )
 }
 
-function renderAuth(path = '/login') {
+function SessionProbe() {
+  const { isAuthenticated, user, accessToken } = useAuth()
+  const { pathname, search } = useLocation()
+
+  return (
+    <span
+      hidden
+      data-testid="session"
+      data-route={pathname + search}
+      data-anonymous={!isAuthenticated && user === null && accessToken === null}
+    />
+  )
+}
+
+function renderAuth(path = '/login', observeSession = false) {
   const user = userEvent.setup()
 
   const view = render(
     <MemoryRouter initialEntries={[path]}>
       <AuthProvider>
+        {observeSession && <SessionProbe />}
         <Routes>
           <Route
             path="/login"
@@ -672,6 +688,89 @@ describe('Login integration', () => {
       }),
     ).not.toBeInTheDocument()
   })
+})
+
+describe('Authentication capacity recovery', () => {
+  it.each(['register', 'login'] as const)(
+    'handles a %s overload and sends another POST only on explicit resubmission',
+    async (mode) => {
+      const message =
+        'The authentication service is temporarily unavailable. Please try again later.'
+      const registering = mode === 'register'
+      const posts: string[] = []
+      let recovered = false
+      let profiles = 0
+
+      function respond(action: 'register' | 'login') {
+        posts.push(action)
+        if (!recovered) {
+          return HttpResponse.json(
+            { code: 'AUTH_SERVICE_UNAVAILABLE', message },
+            { status: 503, headers: { 'Cache-Control': 'no-store' } },
+          )
+        }
+
+        return action === 'register'
+          ? HttpResponse.json(TEST_USER, { status: 201 })
+          : HttpResponse.json(TEST_LOGIN_RESPONSE)
+      }
+
+      server.use(
+        http.post(REGISTER_URL, () => respond('register')),
+        http.post(LOGIN_URL, () => respond('login')),
+        http.get(PROFILE_URL, () => {
+          profiles++
+          return HttpResponse.json(TEST_USER)
+        }),
+      )
+
+      const path = '/' + mode
+      const { user } = renderAuth(path, true)
+      if (registering) {
+        await submitRegistration(user)
+      } else {
+        await submitLogin(user)
+      }
+
+      expect((await screen.findByRole('alert')).textContent).toBe(message)
+      const session = screen.getByTestId('session')
+      expect(session).toHaveAttribute('data-route', path)
+      expect(session).toHaveAttribute('data-anonymous', 'true')
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByText('Test dashboard')).not.toBeInTheDocument()
+      const submit = screen.getByRole('button', {
+        name: registering ? 'Create account' : 'Log in',
+      })
+      expect(submit).toBeEnabled()
+      expect(screen.getByLabelText('Username')).toBeEnabled()
+      expect(posts).toEqual([mode])
+
+      // Complete another interaction without submitting after the server recovers.
+      recovered = true
+      await user.tab()
+      expect(profiles).toBe(0)
+      expect(posts).toEqual([mode])
+      await user.click(submit)
+
+      if (registering) {
+        expect(await screen.findByRole('status')).toHaveTextContent(
+          'Account created successfully.',
+        )
+        expect(session).toHaveAttribute('data-route', '/login?registered=1')
+        expect(session).toHaveAttribute('data-anonymous', 'true')
+        expect(profiles).toBe(0)
+      } else {
+        expect(await screen.findByRole('heading', {
+          name: 'Test dashboard',
+        })).toBeInTheDocument()
+        expect(session).toHaveAttribute('data-route', '/dashboard')
+        expect(session).toHaveAttribute('data-anonymous', 'false')
+        expect(profiles).toBe(1)
+      }
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(posts).toEqual([mode, mode])
+    },
+  )
 })
 
 describe('Authentication session management', () => {

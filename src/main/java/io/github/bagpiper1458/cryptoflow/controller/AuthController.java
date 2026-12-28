@@ -8,6 +8,7 @@ import io.github.bagpiper1458.cryptoflow.service.AuthService;
 import io.github.bagpiper1458.cryptoflow.service.LoginService;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -105,6 +106,15 @@ public class AuthController {
                     implementation = ApiErrorResponse.class
                 )
             )
+        ),
+        @ApiResponse(
+            responseCode = "503",
+            description = "AUTH_SERVICE_UNAVAILABLE. Password processing is temporarily at capacity.",
+            headers = @Header(name = "Cache-Control", schema = @Schema(type = "string", example = "no-store")),
+            content = @Content(
+                mediaType = MediaType.APPLICATION_JSON_VALUE,
+                schema = @Schema(implementation = ApiErrorResponse.class)
+            )
         )
     })
 
@@ -172,6 +182,15 @@ public class AuthController {
                 schema = @Schema(
                     implementation = ApiErrorResponse.class
                 )
+            )
+        ),
+        @ApiResponse(
+            responseCode = "503",
+            description = "AUTH_SERVICE_UNAVAILABLE. Password processing is temporarily at capacity.",
+            headers = @Header(name = "Cache-Control", schema = @Schema(type = "string", example = "no-store")),
+            content = @Content(
+                mediaType = MediaType.APPLICATION_JSON_VALUE,
+                schema = @Schema(implementation = ApiErrorResponse.class)
             )
         )
     })

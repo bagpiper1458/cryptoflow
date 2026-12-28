@@ -15,6 +15,7 @@ A Spring Boot backend exposes twelve versioned REST endpoints for status,
 registration, login, synchronous JCA-based encryption and decryption,
 user profiles, operation history, statistics and asynchronous matrix verification.
 Spring Security provides stateless JWT authentication and authorization.
+Registration and login share a bounded number of concurrent BCrypt operations.
 MariaDB persistence stores user accounts and successful operation metadata
 using Spring Data JPA, Hibernate, and versioned Flyway migrations.
 A React and TypeScript frontend runs in the same repository, using Vite,
@@ -51,6 +52,16 @@ The project focuses on:
 ## Project Status
 
 Under active development.
+
+**Step 6.4 implementation and full local verification complete (2026-12-28, UTC+08:00).**
+[Password work admission](docs/CONCURRENCY.md#step-64-password-work-admission)
+bounds concurrent hashing and verification per application instance.
+The [local regression](docs/TESTING.md#phase-64-local-verification) passed
+**1,097 distinct tests** across the backend (685), Vitest (325) and
+Playwright (87), up 29 from Step 6.3. All six coverage gates, the
+production build, lint and JMH compatibility checks passed. PR review,
+GitHub Actions, squash merge, post-merge verification and issue closure
+require separate confirmation.
 
 **Step 6.3 implementation and local verification complete (2026-12-27, UTC+08:00).**
 The [local regression](docs/TESTING.md#phase-63-local-verification) passed
@@ -340,6 +351,7 @@ limits remain the responsibility of the calling application.
 - Framework-independent JCA AES-GCM core behind a service layer.
 - Executable application JAR with the `app` classifier.
 - Twelve versioned REST endpoints, three public and nine protected by bearer JWTs.
+- Shared password-work capacity with immediate [HTTP 503 feedback](#authentication-api-contract) on saturation.
 - Owner-scoped matrix jobs with a dedicated worker pool, bounded queue,
   per-user quotas, rolling rate limits and five-minute terminal retention.
 - Filtered job pages, same-owner detail lookup and cancellation while still queued.
@@ -385,6 +397,9 @@ from all personal history and statistics queries.
 - Registration with lowercase-normalized usernames and a database uniqueness constraint.
 - BCrypt password hashing (cost factor 12); minimum 15 Unicode code points,
   maximum 72 UTF-8 bytes, with validation before hashing.
+- Registration and login share four concurrent BCrypt slots by default.
+  The [instance setting](docs/CONCURRENCY.md#configuration-and-scope)
+  accepts 1–32. This controls concurrency without a time-based request limit.
 - Generic login errors for unknown usernames and incorrect passwords.
 - Signed HS256 JWT access tokens with a 900-second lifetime, issuer
   `cryptoflow`, audience `cryptoflow-api`, and positive user ID subject.
@@ -442,6 +457,7 @@ request and response bodies.
 ### Frontend Authentication
 
 - Registration and login forms with client-side validation and backend error feedback.
+- [Authentication capacity recovery](frontend/README.md#authentication-capacity-recovery) with safe feedback and explicit resubmission.
 - React authentication context, provider, and `useAuth` hook.
 - In-memory JWT session and user profile loaded through `GET /api/v1/users/me` after login.
 - Protected routes for dashboard, encryption, decryption, history and matrix jobs. Home and Benchmarks remain public.
@@ -625,8 +641,9 @@ Embedded Tomcat / Spring Security Filter Chain
 Spring MVC DispatcherServlet
     +-- StatusController --> StatusResponse
     +-- AuthController --> AuthService / LoginService
-    |       +-- BCrypt PasswordEncoder
-    |       +-- UserRepository / JwtTokenService
+    |       +-- Validate and look up the normalized username via UserRepository
+    |       +-- PasswordWorkLimiter --> BCrypt PasswordEncoder on the request thread
+    |       +-- After release: save registration or check credentials before issuing a JWT
     +-- CryptoController --> CryptoService
     |       +-- CryptoInputDecoder / Jakarta Bean Validation
     |       +-- AesGcmCipher --> JCA AES/GCM/NoPadding
@@ -853,11 +870,13 @@ page requests. No account deletion or retention API is implemented.
 The project emphasizes correctness, reproducibility,
 and regression testing through automated verification.
 
-See the [Step 6.3 local baseline](docs/TESTING.md#phase-63-local-verification)
-for counts and coverage, the [concurrency guide](docs/CONCURRENCY.md) for
-transaction isolation and cancellation races, and the [job guide](docs/ASYNC_JOBS.md)
-for contracts and deadlines. The testing guide retains Phase 5, [Phase 6.1](docs/TESTING.md#phase-61-local-verification)
-and [Step 6.2](docs/TESTING.md#phase-62-local-verification) results.
+See the [Step 6.4 local baseline](docs/TESTING.md#phase-64-local-verification)
+for counts and coverage, the [concurrency guide](docs/CONCURRENCY.md)
+for password admission, transaction isolation and cancellation races,
+and the [Job guide](docs/ASYNC_JOBS.md) for contracts and deadlines.
+The testing guide retains Phase 5, [Step 6.1](docs/TESTING.md#phase-61-local-verification),
+[Step 6.2](docs/TESTING.md#phase-62-local-verification) and
+[Step 6.3](docs/TESTING.md#phase-63-local-verification) results.
 
 ### Testing Strategies
 
@@ -880,6 +899,7 @@ and [Step 6.2](docs/TESTING.md#phase-62-local-verification) results.
 - Repository CRUD, derived query, rollback, and constraint verification.
 - API-to-database integration testing and simulated persistence failure mapping.
 - Registration, BCrypt, login and JWT claims/signature validation.
+- Password capacity rejection and recovery, connection lifecycles and mixed workloads.
 - Default-deny authorization, nonexistent-user rejection and security error contracts.
 - Cross-user isolation, spoofed query ID rejection, pagination and per-user statistics.
 - OpenAPI bearer security scheme and public/protected operation contract testing.
@@ -924,7 +944,7 @@ and [Step 6.2](docs/TESTING.md#phase-62-local-verification) results.
 | Crypto Error Handling Integration Tests | 4 |
 | Crypto Controller Integration Tests | 13 |
 | Crypto Controller Mockito Tests | 4 |
-| OpenAPI Documentation Tests | 16 |
+| OpenAPI Documentation Tests | 17 |
 | Crypto Operation Repository Tests | 6 |
 | Crypto Persistence Integration Tests | 5 |
 | User Repository Tests | 4 |
@@ -948,7 +968,18 @@ and [Step 6.2](docs/TESTING.md#phase-62-local-verification) results.
 | Job lifecycle, quotas, shutdown, route protection and HTTP capacity (5 suites) | 18 |
 | Job listing, query parsing, concurrency and integration (4 suites) | 56 |
 | Queued cancellation, concurrency, shutdown and integration (4 suites) | 18 |
-| **Total** | **658** |
+| Authentication Resource Configuration Tests | 11 |
+| Password Work Limiter Tests | 7 |
+| Authentication Resource Integration Tests | 2 |
+| Database Resource Lifecycle Integration Tests | 4 |
+| Resource Isolation Concurrency Tests | 2 |
+| **Total** | **685** |
+
+Step 6.4.6 passed **685 tests in 65 executable classes** locally with zero
+failures, errors, skips or Surefire retries. The [resource selector](docs/TESTING.md#resource-management-suites)
+covered 26 cases. The [27-class asynchronous selector](docs/TESTING.md#asynchronous-job-suites)
+covered 347, including all 17 OpenAPI cases. The additional OpenAPI case
+checks authentication capacity. Both selectors are subsets of the full run.
 
 Step 6.3.7 passed **658 tests in 60 classes** locally on 2026-12-27 with
 zero failures, errors or skips. The [27-class job regression](docs/TESTING.md#asynchronous-job-suites)
@@ -1020,6 +1051,14 @@ JaCoCo 0.8.16 is configured in the root `pom.xml`:
   unit and integration tests without changing the test count.
 - The `benchmark` profile sets `jacoco.skip=true`, keeping coverage
   instrumentation and reporting separate from JMH execution.
+
+#### Phase 6.4 local coverage and benchmark compatibility
+
+The 2026-12-28 standard build reached **96.23% lines** and **91.50% branches**.
+See the [JaCoCo counters](docs/TESTING.md#phase-64-jacoco-results).
+The [benchmark profile](docs/TESTING.md#jmh-compatibility) passed the same
+685 cases. Discovery found five methods and all 12 smoke configurations
+completed. The archived measurements and regenerated dataset stayed unchanged.
 
 #### Phase 6.3 local coverage and benchmark compatibility
 
@@ -1107,6 +1146,10 @@ for commands.
 
 ### Frontend Unit Testing and Coverage (Vitest)
 
+Step 6.4 passed 325 cases in 17 files. Two new authentication recovery
+tests account for the increase. The [V8 results](docs/TESTING.md#step-64-vitest-v8-results)
+matched Step 6.3 across all four metrics.
+
 Step 6.3 passed 323 cases in 17 files. The new client and hook tests
 cover request encoding, errors, cooldowns and controlled polling. The
 [V8 report](docs/TESTING.md#step-63-vitest-v8-results) showed 88.24%
@@ -1179,8 +1222,10 @@ layout, actual clipboard permissions, browser rendering and real backend
 authorization are not established by these mocked tests. Step 6.3 added
 47 JobsPage and component cases alongside 84 client and hook cases.
 The [frontend guide](frontend/README.md#frontend-component-and-integration-testing)
-describes controlled cancellation and conflict coverage. The following
-table records the original eight files.
+describes controlled cancellation and conflict coverage. Step 6.4 added
+[registration and login overload checks](frontend/README.md#step-64-overload-compatibility-tests)
+to `AuthIntegration.test.tsx`, now at 29 cases. The following table records
+the original eight files at Step 5.3.
 
 | Test file (relative to `frontend/src/`) | Passing tests |
 |---|---:|
@@ -1274,7 +1319,8 @@ the React application, the real Spring Boot HTTP API, JWT authentication,
 Flyway migrations and MariaDB persistence. API requests used to seed
 synthetic users/operations also go through the real backend.
 
-The following inventory reflects the Step 6.3.7 local run.
+The following inventory reflects the Step 6.3.7 local run. Step 6.4.6
+passed the same 87 cases in an [isolated Chromium run](docs/TESTING.md#isolated-browser-e2e).
 
 | Spec (relative to `frontend/e2e/`) | Passing tests | Verification |
 |---|---:|---|
@@ -1755,6 +1801,9 @@ and is not a valid way to test an authenticated redirect. The expiry check tempo
 
 ### Frontend optimization verification and bundle measurements
 
+The [Step 6.4 build](frontend/README.md#step-64-local-bundle-observations)
+retained eight lazy-loaded pages and an independent JobsPage chunk.
+
 For Step 6.3, see the [entry, JobsPage and largest chunk sizes](frontend/README.md#step-63-local-bundle-observations).
 The measurements below document the earlier optimization work.
 
@@ -2125,6 +2174,7 @@ cryptoflow/
 │   │           ├── CryptoFlowApplication.java
 │   │           ├── Main.java
 │   │           ├── config/
+│   │           │   ├── AuthenticationResourceProperties.java
 │   │           │   ├── CryptoConfiguration.java
 │   │           │   ├── JobExecutionConfiguration.java
 │   │           │   ├── JobProperties.java
@@ -2168,6 +2218,7 @@ cryptoflow/
 │   │           │   ├── InvalidCryptoInputException.java
 │   │           │   ├── GlobalExceptionHandler.java
 │   │           │   ├── AuthExceptionHandler.java
+│   │           │   ├── AuthenticationCapacityExceededException.java
 │   │           │   ├── DuplicateUsernameException.java
 │   │           │   ├── InvalidCredentialsException.java
 │   │           │   └── InvalidRegistrationException.java
@@ -2182,6 +2233,7 @@ cryptoflow/
 │   │           │   ├── CryptoService.java
 │   │           │   ├── AuthService.java
 │   │           │   ├── LoginService.java
+│   │           │   ├── PasswordWorkLimiter.java
 │   │           │   └── UserQueryService.java
 │   │           ├── validation/
 │   │           │   ├── CryptoApiLimits.java
@@ -2211,10 +2263,14 @@ cryptoflow/
 │   │       └── io/github/bagpiper1458/cryptoflow/
 │   │           ├── MainTest.java
 │   │           ├── config/
+│   │           │   ├── AuthenticationResourceConfigurationTest.java
 │   │           │   ├── CryptoConfigurationTest.java
 │   │           │   ├── JobExecutionConfigurationTest.java
 │   │           │   └── MariaDbTestConfiguration.java
 │   │           ├── controller/
+│   │           │   ├── AuthenticationResourceIntegrationTest.java
+│   │           │   ├── DatabaseResourceLifecycleIntegrationTest.java
+│   │           │   ├── ResourceIsolationConcurrencyTest.java
 │   │           │   ├── StatusControllerTest.java
 │   │           │   ├── CryptoErrorHandlingTest.java
 │   │           │   ├── CryptoControllerIntegrationTest.java
@@ -2245,7 +2301,8 @@ cryptoflow/
 │   │           │   ├── SecurityIntegrationTest.java
 │   │           │   └── AuthenticationConcurrencyIntegrationTest.java
 │   │           ├── service/
-│   │           │   └── CryptoServiceTest.java
+│   │           │   ├── CryptoServiceTest.java
+│   │           │   └── PasswordWorkLimiterTest.java
 │   │           ├── validation/
 │   │           │   ├── JobListQueryParserTest.java
 │   │           │   ├── MatrixJobRequestParserTest.java
@@ -2466,9 +2523,13 @@ This checklist preserves the Phase 5 handoff. The later
   - [x] Cancel queued jobs with confirmed queue removal
   - [x] Integrate the protected Matrix Jobs workspace and controlled polling
   - [x] Verify 1,068 distinct automated tests, six coverage gates and JMH compatibility locally
-- [ ] Evaluate broader application resource controls and deployment limits
-- [ ] Performance and load testing
-- [ ] Scalability and reliability improvements
+- [x] Step 6.4 — [Application Resource Management](docs/CONCURRENCY.md#step-64-password-work-admission) implementation and local verification
+  - [x] Share bounded BCrypt capacity between registration and login
+  - [x] Verify overload handling, permit recovery and [cross-workload boundaries](docs/CONCURRENCY.md#cross-workload-resource-boundaries)
+  - [x] Verify 1,097 distinct tests, six coverage gates and JMH compatibility locally
+- [ ] Step 6.5 — Request Size & Workload Limits
+- [ ] Step 6.6 — Performance & Load Testing
+- [ ] Step 6.7 — Scalability & Reliability
 
 ### Phase 7 — Cloud-native Deployment
 
@@ -2626,7 +2687,7 @@ Use `npm run test:watch` (Windows: `npm.cmd run test:watch`) for interactive
 watch mode. The coverage command writes `coverage/index.html`,
 `coverage/coverage-final.json` and `coverage/lcov.info` in the frontend
 directory. These generated artifacts are not committed. See the
-[latest V8 coverage](docs/TESTING.md#step-63-vitest-v8-results)
+[latest V8 coverage](docs/TESTING.md#step-64-vitest-v8-results)
 and [frontend README](frontend/README.md) for scope and results.
 
 The suites can also be run individually, for example:
@@ -3098,8 +3159,32 @@ application convention). Login returns HTTP 200 with:
 ```
 
 Include `Authorization: Bearer <accessToken>` for all nine protected APIs.
-Unknown usernames and incorrect passwords return the same generic 401 error.
-The access token is not a refresh token, and client-side logout does not revoke it.
+When password work is admitted, unknown usernames and incorrect passwords
+return the same generic 401 error. The access token is not a refresh token,
+and client-side logout does not revoke it.
+
+Both `POST /api/v1/auth/register` and `POST /api/v1/auth/login` validate
+input and look up the username before [password admission](docs/CONCURRENCY.md#registration-and-login-lifecycle).
+An existing username can trigger 409 before hashing. For login, both
+stored and dummy hashes use the same capacity. If no slot is available,
+the server immediately returns the following response.
+
+```http
+HTTP/1.1 503 Service Unavailable
+Cache-Control: no-store
+```
+
+```json
+{
+  "code": "AUTH_SERVICE_UNAVAILABLE",
+  "message": "The authentication service is temporarily unavailable. Please try again later."
+}
+```
+
+The response omits `Retry-After` and `WWW-Authenticate`. It reveals no
+account, credential or internal capacity details. A rejected registration
+saves no user and a rejected login issues no JWT. Try again explicitly
+later. The server cannot predict when a slot will become available.
 
 #### Cryptographic API Contract
 
@@ -3247,8 +3332,9 @@ cancellation conflicts, quota errors and rate-limit headers. The synchronous end
 | 401 | `UNAUTHORIZED` | Missing or invalid access token |
 | 403 | `FORBIDDEN` | Authorization denied |
 | 409 | `USERNAME_ALREADY_EXISTS` | Duplicate normalized username |
-| 500 | `AUTH_OPERATION_FAILED` | Handled authentication operation failure |
+| 500 | `AUTH_OPERATION_FAILED` | Handled data access, transaction or JWT encoding failure |
 | 500 | `CRYPTO_OPERATION_FAILED` | Other checked cryptographic failures or handled persistence/transaction failures |
+| 503 | `AUTH_SERVICE_UNAVAILABLE` | Registration or login cannot acquire a password slot |
 
 These responses use fixed messages and `Cache-Control: no-store`.
 They do not include rejected values or internal exception details.
@@ -3256,6 +3342,12 @@ Security-filter 401 and 403 responses include a sanitized `WWW-Authenticate`
 challenge. Unlisted routes are denied by security before MVC routing. Framework
 routing errors and unexpected infrastructure failures are not exhaustively
 covered by this error contract.
+
+A password delegate exception is not automatically an `AUTH_OPERATION_FAILED`
+response. The [Job API](docs/ASYNC_JOBS.md#101-http-error-responses)
+uses separate budgets. Job rate and owner quota rejections return 429.
+Only rate rejections include `Retry-After`. Registry, executor or shutdown
+rejections use `503 JOB_SERVICE_UNAVAILABLE`.
 
 ### Build Artifacts
 
@@ -3415,7 +3507,8 @@ including:
 - Secure key generation, storage, and rotation.
 - Per-key encryption limits.
 - Nonce lifecycle and collision risk management.
-- Application-wide request size and resource controls beyond the [job route limits](docs/ASYNC_JOBS.md#8-resource-limits-and-backpressure).
+- Application-wide request size and resource controls beyond [Job limits](docs/ASYNC_JOBS.md#8-resource-limits-and-backpressure)
+  and [password concurrency limits](docs/CONCURRENCY.md#step-64-password-work-admission).
 - Secure transport (TLS), production secret storage and signing-key rotation.
 - Login rate limiting, account lifecycle, password policy review and token revocation strategy.
 - Deployment-specific authorization review, Swagger access restrictions, and CORS policy.

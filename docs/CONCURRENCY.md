@@ -71,10 +71,139 @@ with another using the same UUID rests on static inspection of the
 The tests did not force that replacement. These examples cover specific
 schedules and make no claim of exhaustive race or historical scenario-ID coverage.
 
+### Step 6.4 password work admission
+
+#### Configuration and scope
+
+Registration and login share one [PasswordWorkLimiter](../src/main/java/io/github/bagpiper1458/cryptoflow/service/PasswordWorkLimiter.java)
+per application instance. It bounds the number of simultaneous request-time
+BCrypt calls. It sets no requests-per-minute limit and provides no FIFO
+guarantee. Validation and database lookups can still consume request
+threads and connections before admission.
+
+[AuthenticationResourceProperties](../src/main/java/io/github/bagpiper1458/cryptoflow/config/AuthenticationResourceProperties.java)
+binds `cryptoflow.resources.authentication.max-concurrent-password-operations`
+at startup. The integer defaults to **4** and accepts **1–32** inclusive.
+Invalid settings fail startup. The record constructor also checks the range.
+[PasswordConfiguration](../src/main/java/io/github/bagpiper1458/cryptoflow/config/PasswordConfiguration.java)
+wires the singleton to the existing BCrypt encoder at cost 12. Capacity is
+fixed for the life of the instance. Four is a design choice pending load tests.
+
+#### Registration and login lifecycle
+
+**Authentication Resource Admission and Lifecycle** shows how both paths use one permit per admitted call.
+
+```mermaid
+flowchart TD
+    Register["Register"] --> RegCheck{"Valid registration?"}
+    RegCheck -->|No| Invalid["Existing input or credential error"]
+    RegCheck -->|Yes| Exists{"Normalized username in database?"}
+    Exists -->|Yes| Duplicate["409 Duplicate username"]
+    Exists -->|No| Encode["Select encode"]
+    Login["Login"] --> LoginCheck{"Valid login input?"}
+    LoginCheck -->|No| Invalid
+    LoginCheck -->|Yes| Lookup["Look up normalized username"]
+    Lookup -->|Found| Real["Select stored hash for matches"]
+    Lookup -->|Missing| Dummy["Select dummy hash for matches"]
+    Encode --> Admit{"PasswordWorkLimiter: tryAcquire()"}
+    Real --> Admit
+    Dummy --> Admit
+    Admit -->|Unavailable| Busy["503 AUTH_SERVICE_UNAVAILABLE"]
+    Admit -->|Acquired| Work["Synchronous BCrypt on the calling thread"]
+    Work -->|Returns or throws| Release["Release one permit in finally"]
+    Release --> Outcome{"Delegate outcome"}
+    Outcome -->|Threw| Propagate["Propagate original failure"]
+    Outcome -->|Encoded| Save["Create user and call saveAndFlush"]
+    Save -->|Committed| Created["201 Created"]
+    Save -->|Confirmed duplicate| Duplicate
+    Outcome -->|Compared| Valid{"User exists and password matches?"}
+    Valid -->|No| Denied["401 INVALID_CREDENTIALS"]
+    Valid -->|Yes| Issue["Generate JWT and return 200 on success"]
+```
+
+[LoginService](../src/main/java/io/github/bagpiper1458/cryptoflow/service/LoginService.java)
+creates the dummy hash once during initialization using the raw encoder.
+At request time both hash choices go through the same limited `matches` call.
+A successful comparison alone cannot authenticate a missing user. The
+credential decision and token generation follow permit release.
+
+#### Failure and interruption semantics
+
+`Semaphore.tryAcquire()` returns immediately. A refusal skips the delegate
+and returns the [authentication 503](../README.md#authentication-api-contract)
+without saving a user or issuing a JWT. Only an admitted call executes the
+`finally` block. The limiter adds no executor, waiting queue or scheduler.
+
+[PasswordWorkLimiterTest](../src/test/java/io/github/bagpiper1458/cryptoflow/service/PasswordWorkLimiterTest.java)
+uses replacement work to check that each slot returns exactly once after a
+normal result, a runtime exception or a controlled `Error`. The original
+failure propagates. An interrupt request leaves the slot occupied until the
+delegate exits. The limiter preserves an existing interrupt flag. A client
+timeout or disconnect cannot establish that server-side work has ended.
+
+#### Cross-workload resource boundaries
+
+The **Cross-Workload Resource Boundaries** diagram separates admission decisions from the infrastructure shared by all three workloads.
+
+```mermaid
+flowchart LR
+    subgraph JVM["One JVM: shared heap and CPU scheduling"]
+        HTTP["Shared Tomcat request threads and Spring Security"]
+        HTTP -->|Register or login| Auth["Validate and look up user"]
+        Auth --> Limit["Shared password permits"]
+        Limit --> BCrypt["Synchronous BCrypt"]
+        BCrypt -->|After release| Finish["Persist registration or decide login"]
+        HTTP -->|Other protected APIs| JWT["JWT and user lookup"]
+        JWT --> Crypto["Synchronous JCA AES-GCM"]
+        JWT --> Reads["Profile and operation queries"]
+        HTTP -->|Job routes| Global["Global Job rate check"]
+        Global --> Owner["JWT, user lookup and authorization"]
+        Owner --> Check["Owner rate check and request validation"]
+        Check -->|Submit| Reserve["Registry reservation and quotas"]
+        Reserve -->|Outside registry lock| Pool["Bounded executor: workers and queue"]
+        Pool --> Worker["Matrix verification"]
+        Check -->|List, detail or cancel| Manage["Owner-scoped Job service"]
+        Auth -.-> Data["Shared JPA and HikariCP"]
+        Finish -.->|Registration| Data
+        JWT -.-> Data
+        Owner -.-> Data
+        Crypto -.->|Successful operation| Data
+        Reads -.-> Data
+    end
+    Data --> DB["MariaDB"]
+```
+
+Solid arrows show the main request and execution paths. Dotted arrows
+show which operations access the database. The [Job limits](ASYNC_JOBS.md#8-resource-limits-and-backpressure)
+apply independently of password permits. A rejected executor submission
+rolls back the reservation. Matrix computation runs on dedicated workers
+and writes no crypto operation history. The services still compete for CPU,
+heap, servlet threads on request paths and connections on database paths.
+
+[ResourceIsolationConcurrencyTest](../src/test/java/io/github/bagpiper1458/cryptoflow/controller/ResourceIsolationConcurrencyTest.java)
+held a registration in a two-slot test configuration and reused the other
+slot for three login rounds. With both slots occupied, excess authentication
+requests failed. Using previously issued tokens, the test exercised profile
+reads, an AES-GCM round trip, persisted history, statistics and owner
+isolation. Public status remained available. Two real matrix submissions
+queued and succeeded. A third hit the active quota. Only Job requests
+accounted for the observed SUBMIT and POLL calls at both rate-limit layers.
+
+#### Controlled context closure
+
+A separate one-slot Spring context signalled `ContextClosedEvent` while
+an admitted delegate was blocked. The test probed the captured limiter
+during close and again after close returned. It rejected both probes until
+the delegate exited, then accepted more work. This checks permit accounting
+on that reference. HTTP admission during shutdown and other graceful
+shutdown schedules remain outside the test. See also [Job shutdown](ASYNC_JOBS.md#12-shutdown-and-resource-cleanup).
+
 ## 2. Verification scope
 
-The eight classes below are the original Step 6.1 suite. The later job
-suites have a [separate inventory](TESTING.md#asynchronous-job-suites).
+The eight classes below are the original Step 6.1 suite. The later
+[Job suites](TESTING.md#asynchronous-job-suites) and
+[resource management suites](TESTING.md#resource-management-suites)
+have separate inventories.
 
 | Test class | Cases | Focus |
 |---|---:|---|
@@ -123,6 +252,8 @@ protected request. Controllers derive ownership from that principal.
 
 The [job registry](ASYNC_JOBS.md#7-thread-safety-and-atomic-admission)
 coordinates mutable state in a single JVM independently of these requests.
+The password limiter shares a permit count across requests. It keeps
+no per-user or per-IP state.
 
 [CryptoService](../src/main/java/io/github/bagpiper1458/cryptoflow/service/CryptoService.java) records an operation
 only after successful encryption or decryption. On the normal request
@@ -142,6 +273,9 @@ isolation. The snapshot tests measure it on the reader's connection.
 with `Locale.ROOT`. An existence check can reject an existing account
 early. The [database unique constraint](../src/main/resources/db/migration/V2__create_users.sql)
 decides the outcome when two checks both report absence.
+After a negative lookup, Step 6.4 requires a password permit for encoding.
+The call releases its permit before `saveAndFlush` begins. The race below
+describes two admitted registrations.
 
 A test-only repository interceptor waits after each real negative check
 for the target username. A two-party barrier lets both requests proceed
@@ -215,6 +349,10 @@ against the submitted inputs without assuming contiguous IDs or completion
 order.
 
 ## 8. Authentication isolation and thread reuse
+
+These Step 6.1 tests check principal isolation and thread reuse. The
+[password budget](#step-64-password-work-admission) limits concurrent
+hashing independently of the identity in the security context.
 
 Four concurrent logins exercise BCrypt and JWT generation. The tests
 decode the signed responses, check identity claims and call
@@ -297,6 +435,22 @@ REPEATABLE READ. A different isolation level can change what a later
 statement sees. The service does not promise a shared snapshot across
 requests. These results gave no reason to override the isolation level.
 
+### Password processing and transaction boundaries
+
+[DatabaseResourceLifecycleIntegrationTest](../src/test/java/io/github/bagpiper1458/cryptoflow/controller/DatabaseResourceLifecycleIntegrationTest.java)
+uses MockMvc without an enclosing test transaction. After the username
+lookup, probes inside the controlled registration and login delegates
+observed no active Spring transaction or synchronization and no thread-bound
+DataSource or EntityManagerFactory resource. HikariCP reported zero active
+connections and zero waiters at the quiescent baseline and during the
+controlled pause. Pool-wide counts alone cannot identify which request
+owns a connection.
+
+With one password permit, the test paused registration inside the real
+`saveAndFlush` transaction. The writer had bound resources and the pool
+reported one active connection. A login completed before the write resumed,
+demonstrating that persistence did not hold the password permit.
+
 ## 10. History ordering and pagination drift
 
 The [repository](../src/main/java/io/github/bagpiper1458/cryptoflow/repository/CryptoOperationRepository.java)
@@ -365,6 +519,14 @@ JPA and JDBC resources and authentication without manually clearing them.
 The test restores every original advisor by identity and position in a
 `finally` block.
 
+### Isolated connection pool exhaustion and recovery
+
+The dedicated context used **test-only** HikariCP settings of
+`maximum-pool-size=2`, `minimum-idle=2` and `connection-timeout=1000` (ms). With both connections borrowed, a third acquisition timed out and
+login returned a safe `500 AUTH_OPERATION_FAILED`. After both loans were
+returned, a fresh connection validated, login succeeded and the pool
+returned to baseline. The test also checked pool closure on context teardown.
+
 ## 12. Combined regression results
 
 The Step 6.1.6.4 combined run passed 73/73 in one Maven invocation.
@@ -382,12 +544,19 @@ breakdown and the distinction between local runs and project inventory.
 73 cases in the 658-test backend run. The 346 job-related cases also belong
 to that backend inventory.
 
+[Step 6.4.6](TESTING.md#phase-64-local-verification) passed the 26 resource
+cases and the 347 cases selected by the Job command, including one new
+authentication OpenAPI case. Both sets also ran in the 685-case backend suite.
+
 ## 13. Test execution and reproducibility
 
 Use JDK 21, the Maven Wrapper and Docker Engine. The
 [focused and combined commands](TESTING.md#focused-and-combined-concurrency-runs)
-run from the repository root. Each test manages its own fixed worker pool.
-No suite enables global JUnit parallel execution or uses sleeps to order calls.
+run from the repository root. The worker settings below refer to the
+eight Step 6.1 suites. Each manages its own worker pool without global JUnit
+parallel execution or sleeps to order calls. For Step 6.4, use the
+[resource selector](TESTING.md#resource-management-suites).
+Bounded latches, barriers and completion signals establish the interleavings.
 
 | Suite | Pool size | Coordination and wait limit | Execution timeout | Termination wait |
 |---|---:|---|---|---:|
@@ -414,6 +583,9 @@ and do not set performance targets.
 
 ## 14. Security and database safety
 
+- Keep the small test pool and controllable encoder confined to isolated
+  contexts. Release gates and borrowed connections even on failure. Close
+  only test-owned contexts and executors.
 - Keep job ownership at the authenticated boundary. Workers receive a ticket
   and immutable command. Job snapshots stay in memory and matrix verification
   creates no crypto operation records.
@@ -439,8 +611,11 @@ and do not set performance targets.
 - Step 6.3 extended embedded Tomcat coverage to listing and cancellation
   with empty and chunked requests. Browser tests did not force dispatch
   timing to obtain a successful queued cancellation.
-- Bounded workloads leave long-duration stress, resource exhaustion and
-  multi-instance deployments unverified.
+- Step 6.4 exercised controlled password saturation and connection exhaustion.
+  These tests establish logical admission boundaries only. They give no
+  physical isolation or production throughput and latency guarantees.
+  Sustained stress, comprehensive abuse prevention and multi-instance
+  coordination remain open.
 - Injecting a persistence exception does not simulate a database outage,
   storage failure or ambiguous commit after a connection loss.
 - Offset pagination can shift between requests. Clients that need a
