@@ -195,6 +195,19 @@ chunk-load error recovery policy and automated tests remain future work.
 Production deployment must preserve SPA routing and provide appropriate asset
 and API hosting; Vite preview is a local verification tool, not production hosting.
 
+### Step 6.4 local bundle observations
+
+On 2026-12-28 (UTC+08:00), TypeScript compilation and Vite production
+bundling passed. Vite transformed 3,005 modules and retained all eight
+lazy-loaded pages. ESLint reported zero errors and zero warnings.
+These measurements describe the emitted files in that build.
+
+| JavaScript | Minified | Gzip |
+|---|---:|---:|
+| Main entry | 341.05 kB | 110.76 kB |
+| JobsPage (independent chunk) | 24.94 kB | 8.49 kB |
+| CategoricalChart (largest) | 358.00 kB | 104.16 kB |
+
 ### Step 6.3 local bundle observations
 
 The 2026-12-27 production build and ESLint passed. JobsPage retained its
@@ -540,6 +553,18 @@ passwords. The backend remains authoritative for validation and credentials.
 Sign-in retrieves the user profile before establishing a session and redirects
 to the dashboard. The expiry deadline uses the login response `expiresIn`.
 
+### Authentication capacity recovery
+
+Both public authentication POSTs can receive
+[HTTP 503 with `AUTH_SERVICE_UNAVAILABLE`](../README.md#authentication-api-contract)
+when the [shared password budget](../docs/CONCURRENCY.md#step-64-password-work-admission)
+is full. The existing [error normalizer](src/api/errors.ts) preserves the
+backend code and public message. [AuthForm](src/components/AuthForm.tsx)
+displays that message and re-enables the controls. The user can submit
+again later. The [Job read retry policy](#controlled-polling-and-expiration)
+does not apply to these POSTs. Step 6.4 added frontend tests only and
+changed no production frontend code.
+
 ## Build and Verification
 
 ```bash
@@ -564,6 +589,9 @@ open DevTools Network, select JS, disable cache, refresh the homepage, and then
 navigate to Benchmarks using an in-app link. Check the entry request, then the
 on-demand benchmark and chart requests. Test the route fallback with slow-network
 emulation, then restore normal throttling.
+
+Step 6.4.6 passed 325 Vitest cases in 17 files, including the two
+[authentication recovery cases](#step-64-overload-compatibility-tests).
 
 Step 6.3 passed 323 Vitest tests across 17 files, including 84 new
 API and hook cases and 47 new component and page cases. Run the
@@ -717,6 +745,22 @@ not one combined runner.
   maximum accessible page, out-of-range and empty-state recovery, request
   efficiency, refresh/retry, unmount cancellation signals and session reset.
 
+#### Step 6.4 overload compatibility tests
+
+[AuthIntegration.test.tsx](src/components/AuthIntegration.test.tsx)
+grew from 27 to 29 cases. The two MSW scenarios cover registration and
+login separately with the real provider, form and Axios client. Each
+checks the exact safe message, unchanged route, anonymous session and
+enabled controls after a 503. The POST count stayed at one after the
+mock recovered and focus moved. No profile request or automatic retry
+occurred during that interaction.
+
+A second explicit submission produced the second POST. Registration
+returned the user to `/login?registered=1` while still anonymous. Login
+loaded the profile once and reached `/dashboard` with a session.
+The [backend tests](../docs/TESTING.md#resource-management-verification)
+exercise real password saturation separately.
+
 #### Expanded frontend coverage baseline
 
 Step 5.3 broadens the V8 coverage scope to `src/**/*.{ts,tsx}`, excluding
@@ -779,8 +823,9 @@ the React application, the real Spring Boot HTTP API, JWT authentication,
 Flyway migrations and MariaDB persistence. API requests used to seed
 synthetic users/operations also go through the real backend.
 
-The Step 6.3 run included the following eight specs. The jobs helper
-supports real submissions and owner checks. Fast jobs can finish before
+Step 6.4.6 passed the same 87 tests in eight specs as Step 6.3, with
+zero skips or retries in the [isolated browser run](../docs/TESTING.md#isolated-browser-e2e).
+The jobs helper supports real submissions and owner checks. Fast jobs can finish before
 the first read. Playwright did not force a successful queued cancellation
 race. Backend and MSW tests provide the controlled cancellation coverage.
 
@@ -1021,12 +1066,14 @@ for reproducing tests on a workstation.
 
 Step 5.6 enforces coverage in addition to unit and component test success.
 
-| Metric | Phase 5 | Step 6.3 local | Global minimum |
-|---|---:|---:|---:|
-| Statements | 75.35% | 88.24% | 70% |
-| Branches | 76.98% | 86.56% | 70% |
-| Functions | 62.84% | 81.36% | 60% |
-| Lines | 75.53% | 88.20% | 70% |
+| Metric | Phase 5 | Step 6.3 local | Step 6.4 local | Global minimum |
+|---|---:|---:|---:|---:|
+| Statements | 75.35% | 88.24% | 88.24% | 70% |
+| Branches | 76.98% | 86.56% | 86.56% | 70% |
+| Functions | 62.84% | 81.36% | 81.36% | 60% |
+| Lines | 75.53% | 88.20% | 88.20% | 70% |
+
+All four gates passed. See the [Step 6.4 V8 counters](../docs/TESTING.md#step-64-vitest-v8-results).
 
 The existing `frontend/vitest.config.ts` retains test discovery,
 Node/jsdom configuration, V8 provider, coverage include/exclude
@@ -1060,7 +1107,7 @@ Test-Path coverage/coverage-final.json
 Test-Path coverage/lcov.info
 ```
 
-Expect 323 passing tests, exit code 0 and three nonempty report files.
+Expect 325 passing tests, exit code 0 and three nonempty report files.
 The following diagnostic checks failure behavior without modifying tracked settings.
 
 ```powershell
@@ -1272,6 +1319,12 @@ default 500 kB warning was absent.
 
 ### Testing scope
 
+The [Step 6.4 local regression](../docs/TESTING.md#phase-64-local-verification)
+on 2026-12-28 (UTC+08:00) passed **1,097 distinct cases** across 685
+backend, 325 Vitest and 87 Chromium tests. All six gates passed.
+
+#### Step 6.3 verification history
+
 The [Step 6.3 local regression](../docs/TESTING.md#phase-63-local-verification)
 on 2026-12-27 (UTC+08:00) passed **1,068 distinct cases** across 658 backend,
 323 Vitest and 87 Chromium tests. All six gates passed. Local results are
@@ -1414,5 +1467,10 @@ for backend results and report-generation instructions.
 - [x] Typed job clients, session isolation and controlled polling
 - [x] Protected Matrix Jobs workspace with queued cancellation
 - [x] Component and isolated Chromium regression, build, lint and V8 gates
+
+### Step 6.4 local verification
+
+- [x] Verify safe authentication overload feedback and explicit resubmission with MSW
+- [x] Run all 325 Vitest cases, the V8 gates, production build, lint and 87 isolated Chromium cases
 
 See the [main project documentation](../README.md) for backend architecture, API documentation, and cryptographic benchmark results.

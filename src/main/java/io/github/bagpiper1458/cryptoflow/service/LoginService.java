@@ -20,7 +20,7 @@ import java.util.UUID;
 public class LoginService {
 
     private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
+    private final PasswordWorkLimiter passwordWorkLimiter;
     private final JwtTokenService jwtTokenService;
 
     private final String dummyPasswordHash;
@@ -28,13 +28,14 @@ public class LoginService {
     public LoginService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
+            PasswordWorkLimiter passwordWorkLimiter,
             JwtTokenService jwtTokenService) {
 
         this.userRepository =
             Objects.requireNonNull(userRepository);
 
-        this.passwordEncoder =
-            Objects.requireNonNull(passwordEncoder);
+        this.passwordWorkLimiter =
+            Objects.requireNonNull(passwordWorkLimiter);
 
         this.jwtTokenService =
             Objects.requireNonNull(jwtTokenService);
@@ -59,7 +60,7 @@ public class LoginService {
             ? dummyPasswordHash
             : user.getPasswordHash();
 
-        boolean passwordMatches = passwordEncoder.matches(
+        boolean passwordMatches = passwordWorkLimiter.matches(
             request.password(),
             passwordHash
         );

@@ -17,6 +17,15 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice(assignableTypes = AuthController.class)
 public class AuthExceptionHandler {
 
+    @ExceptionHandler(AuthenticationCapacityExceededException.class)
+    public ResponseEntity<ApiErrorResponse> handleCapacityExceeded() {
+        return error(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "AUTH_SERVICE_UNAVAILABLE",
+            "The authentication service is temporarily unavailable. Please try again later."
+        );
+    }
+
     @ExceptionHandler(DuplicateUsernameException.class)
     public ResponseEntity<ApiErrorResponse> handleDuplicateUsername(
             DuplicateUsernameException exception) {

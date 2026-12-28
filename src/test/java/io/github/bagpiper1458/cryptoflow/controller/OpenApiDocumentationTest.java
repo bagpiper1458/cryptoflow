@@ -413,6 +413,7 @@ class OpenApiDocumentationTest {
                 "USERNAME_ALREADY_EXISTS",
                 "INVALID_CREDENTIALS",
                 "AUTH_OPERATION_FAILED",
+                "AUTH_SERVICE_UNAVAILABLE",
                 "UNAUTHORIZED",
                 "FORBIDDEN",
                 "INVALID_AUTHENTICATION_REQUEST",
@@ -706,6 +707,19 @@ class OpenApiDocumentationTest {
     }
 
     @Test
+    void shouldDocumentPasswordCapacityOnBothPublicAuthenticationOperations() throws Exception {
+        DocumentContext docs = getOpenApi();
+        for (String endpoint : List.of("register", "login")) {
+            String response = "$.paths['/api/v1/auth/" + endpoint + "'].post.responses['503']";
+            assertTrue(docs.read(response + ".description", String.class).contains("AUTH_SERVICE_UNAVAILABLE"));
+            assertEquals(ERROR_SCHEMA_REF,
+                docs.read(response + ".content['application/json'].schema['$ref']", String.class));
+            assertEquals(Set.of("Cache-Control"), docs.read(response + ".headers", Map.class).keySet());
+            assertEquals("no-store", docs.read(response + ".headers['Cache-Control'].schema.example", String.class));
+        }
+    }
+
+    @Test
     void shouldRequireBearerAuthenticationForProtectedOperations()
             throws Exception {
 
@@ -723,6 +737,7 @@ class OpenApiDocumentationTest {
             "$.paths['/api/v1/jobs/{jobId}'].get"
         );
 
+        assertEquals(9, docs.read("$.paths.*.*.security", List.class).size());
         for (String operation : protectedOperations) {
 
             List<Map<String, List<String>>> security =

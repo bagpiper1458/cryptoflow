@@ -25,6 +25,7 @@ public record ApiErrorResponse(
             "USERNAME_ALREADY_EXISTS",
             "INVALID_CREDENTIALS",
             "AUTH_OPERATION_FAILED",
+            "AUTH_SERVICE_UNAVAILABLE",
             "UNAUTHORIZED",
             "FORBIDDEN",
             "INVALID_AUTHENTICATION_REQUEST",
