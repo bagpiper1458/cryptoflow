@@ -20,6 +20,8 @@ public record ApiErrorResponse(
             "INVALID_CRYPTO_INPUT",
             "VALIDATION_FAILED",
             "MALFORMED_REQUEST",
+            "REQUEST_TOO_LARGE",
+            "UNSUPPORTED_REQUEST_MEDIA_TYPE",
             "DECRYPTION_FAILED",
             "CRYPTO_OPERATION_FAILED",
             "USERNAME_ALREADY_EXISTS",

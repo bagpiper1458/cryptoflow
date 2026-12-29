@@ -16,6 +16,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 
 import io.github.bagpiper1458.cryptoflow.dto.error.ApiErrorResponse;
+import io.github.bagpiper1458.cryptoflow.security.JsonRequestSizeFilter;
 
 import jakarta.validation.Valid;
 
@@ -32,6 +33,25 @@ import org.springframework.web.bind.annotation.RestController;
     name = "Authentication",
     description = "User registration and JWT-based authentication."
 )
+@ApiResponses({
+    @ApiResponse(
+        responseCode = "413",
+        description = "REQUEST_TOO_LARGE. Maximum JSON body: "
+            + JsonRequestSizeFilter.MAX_AUTH_BODY_BYTES + " bytes including whitespace and escapes. "
+            + "Applies to application size checks after security. Transport errors may be handled by the container.",
+        headers = @Header(name = "Cache-Control", schema = @Schema(type = "string", example = "no-store")),
+        content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = ApiErrorResponse.class))
+    ),
+    @ApiResponse(
+        responseCode = "415",
+        description = "UNSUPPORTED_REQUEST_MEDIA_TYPE for explicit application rejection of unsupported media "
+            + "or content encoding. Omit Content-Encoding or use identity. Framework responses may differ.",
+        headers = @Header(name = "Cache-Control", schema = @Schema(type = "string", example = "no-store")),
+        content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = ApiErrorResponse.class))
+    )
+})
 @RestController
 @RequestMapping(
     value = "/api/v1/auth",

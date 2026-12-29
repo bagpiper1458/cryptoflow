@@ -198,11 +198,181 @@ the delegate exited, then accepted more work. This checks permit accounting
 on that reference. HTTP admission during shutdown and other graceful
 shutdown schedules remain outside the test. See also [Job shutdown](ASYNC_JOBS.md#12-shutdown-and-resource-cleanup).
 
+### Step 6.5 request size and workload boundaries
+
+#### Endpoint-specific JSON body limits
+
+[JsonRequestSizeFilter](../src/main/java/io/github/bagpiper1458/cryptoflow/security/JsonRequestSizeFilter.java)
+runs once in the security chain for initial requests to four POST operations.
+The fixed caps count servlet body bytes, including whitespace, escapes and
+encoding overhead. The filter leaves other methods and paths unread.
+
+| POST routes under `/api/v1` | Accepted body bytes | Maximum bytes probed |
+|---|---:|---:|
+| `/auth/register`, `/auth/login` | 4,096 | 4,097 |
+| `/crypto/encrypt`, `/crypto/decrypt` | 393,216 (384 KiB) | 393,217 |
+
+Matrix submission keeps its [separate Job limit](ASYNC_JOBS.md#83-request-body-limits).
+See the [API contract](../README.md#json-request-body-limits) for response messages.
+
+#### Bounded JSON request processing
+
+The diagram shows the relevant filters in [security-chain order](../src/main/java/io/github/bagpiper1458/cryptoflow/config/SecurityConfiguration.java).
+Bearer authentication can query the user repository before any body check.
+Missing credentials on protected Crypto routes and invalid bearer tokens,
+even on public login, can therefore produce HTTP 401 before HTTP 413.
+
+```mermaid
+flowchart TD
+    Client["HTTP request"] --> Tomcat["Embedded Tomcat<br/>HTTP framing"]
+    Tomcat --> Global["JobGlobalRateLimitFilter<br/>Job routes only"]
+    Global -->|Budget exhausted| Rate["429 Job rate rejection"]
+    Global -->|Admitted or not applicable| Bearer["BearerTokenAuthenticationFilter"]
+    Bearer -->|Rejected token| SecurityError["Existing security error"]
+    Bearer -->|Valid or absent token| Authz["AuthorizationFilter"]
+    Authz -->|Denied| SecurityError
+    Authz -->|Allowed| Jobs["JobRequestFilter<br/>Job owner and input checks"]
+    Jobs -->|Rejected Job request| JobError["Existing Job error contract"]
+    Jobs -->|Admitted or not applicable| Filter["JsonRequestSizeFilter"]
+    Filter --> Target{"Initial request to a targeted POST?"}
+    Target -->|No| Other["Continue existing processing"]
+    Target -->|Yes| Limit["Select 4096 or 393216 bytes"]
+    Limit --> Media{"Explicitly unsupported media or encoding?"}
+    Media -->|Yes| Unsupported["415 UNSUPPORTED_REQUEST_MEDIA_TYPE"]
+    Media -->|No| Declared{"Declared length exceeds limit?"}
+    Declared -->|Yes| Large["413 REQUEST_TOO_LARGE"]
+    Declared -->|No or unknown| Read["Read at most limit plus one byte"]
+    Read -->|I/O failure| Transport["Propagate read failure without MVC dispatch"]
+    Read -->|Completed| Actual{"Actual bytes exceed limit?"}
+    Actual -->|Yes| Large
+    Actual -->|No| Short{"Shorter than declared length?"}
+    Short -->|Yes| Transport
+    Short -->|No| Wrapper["BoundedJsonRequest<br/>Original bytes and one synchronous cursor"]
+    Wrapper --> MVC["Spring MVC and Jackson binding"]
+    MVC -->|Unreadable JSON| Malformed["400 MALFORMED_REQUEST"]
+    MVC -->|Bound| DTO["DTO Bean Validation"]
+    DTO -->|Rejected| Invalid["400 VALIDATION_FAILED"]
+    DTO -->|Valid| Controller["Controller and application workload checks"]
+```
+
+The filter accepts an absent `Content-Encoding` or one case-insensitive
+`identity` value. It rejects other encodings, lists, duplicate encoding
+headers and explicitly incompatible media types before checking length.
+It does not decompress input. Missing, blank or unparseable content types
+leave media and charset diagnostics to MVC if the body passes the size check.
+
+A declared length over the cap fails without opening the stream. Otherwise
+`readNBytes(Math.addExact(limit, 1))` checks the bytes supplied by Tomcat,
+including fragmented reads and chunked bodies with unknown length. The
+extra byte detects overflow. At exactly the cap, parsing and validation
+still apply. The filter never reinterprets HTTP framing.
+
+[BoundedJsonRequest](../src/main/java/io/github/bagpiper1458/cryptoflow/security/BoundedJsonRequest.java)
+passes the accepted bytes and unchanged headers to MVC. Each request owns
+one synchronous cursor. The reader and input stream are mutually exclusive.
+The reader honors the request encoding with the servlet fallback of
+ISO-8859-1. Jackson can consume the original bytes directly. The stream
+reports completion at EOF and rejects asynchronous read listeners.
+
+#### Layered request and workload protection
+
+This view expands the four JSON POSTs and matrix submission. It omits
+unrelated routes and the common parsing failures shown above. Dotted
+arrows indicate possible database access.
+
+```mermaid
+flowchart TD
+    Request["HTTP request"] --> Global["Job global rate check<br/>Job routes only"]
+    Global -->|Job budget exhausted| Rate["429 JOB_RATE_LIMIT_EXCEEDED"]
+    Global -->|Admitted or not applicable| Security["Bearer authentication and authorization"]
+    Security -->|Rejected| Denied["Existing security response"]
+    Security -->|Allowed| Routes{"Operation group"}
+    Routes -->|Register or login| AuthBody["JSON gate<br/>4096 bytes"]
+    Routes -->|Encrypt or decrypt| CryptoBody["JSON gate<br/>393216 bytes"]
+    Routes -->|Matrix submission| Owner["JobRequestFilter<br/>Owner SUBMIT budget"]
+    AuthBody -->|Rejected| Error["Application 413 or 415"]
+    CryptoBody -->|Rejected| Error
+    AuthBody -->|Accepted| AuthDTO["MVC binding and DTO validation"]
+    AuthDTO -->|Valid| Auth["AuthController to AuthService or LoginService<br/>Validate and look up username"]
+    Auth -->|Existing registration| Duplicate["409 USERNAME_ALREADY_EXISTS"]
+    Auth -->|Encode or verify real or dummy hash| Permit{"Shared password permit available?"}
+    Permit -->|No| Busy["503 AUTH_SERVICE_UNAVAILABLE"]
+    Permit -->|Yes| BCrypt["Synchronous BCrypt at cost 12"]
+    BCrypt --> Release["Release permit in finally"]
+    Release -->|Hash returned| Save["Persist user"]
+    Release -->|Verification returned| Valid{"Valid credentials?"}
+    Release -->|Delegate threw| Failure["Propagate original failure"]
+    Valid -->|Yes| JWT["Issue JWT"]
+    Valid -->|No| Invalid["401 INVALID_CREDENTIALS"]
+    CryptoBody -->|Accepted| CryptoDTO["MVC binding and encoded field validation"]
+    CryptoDTO -->|Valid| Decode["CryptoController calls CryptoInputDecoder"]
+    Decode -->|Invalid| Bad["400 INVALID_CRYPTO_INPUT"]
+    Decode -->|Valid| Service["CryptoService"]
+    Service --> Cipher["JCA AES-GCM"]
+    Cipher -->|Success| History["Persist operation metadata"]
+    Owner -->|Budget exhausted| Rate
+    Owner -->|Admitted| JobBody["Job query and media checks<br/>4096-byte submission limit"]
+    JobBody -->|Too large| JobLarge["413 JOB_REQUEST_TOO_LARGE"]
+    JobBody -->|Accepted| Parser["JobController calls MatrixJobRequestParser"]
+    Parser -->|Valid| Registry["JobService reserves registry capacity and owner quota"]
+    Registry -->|Reserved| Executor["BoundedJobExecutor"]
+    Executor -->|Rejected| Rollback["Roll back reservation"]
+    Executor -->|Admitted| Worker["MatrixJobProcessor"]
+    Security -.-> DB["Shared database infrastructure"]
+    Auth -.-> DB
+    Save -.-> DB
+    History -.-> DB
+```
+
+Registration and login share the [password budget](#step-64-password-work-admission).
+Only requests that reach password work can consume a permit. An oversized
+body still returns 413 when the budget is full. A valid request that needs
+an unavailable slot returns 503. The controller decodes Crypto fields after
+Bean Validation and before service entry. A valid encoded length can hide
+an extra decoded byte, so both checks remain necessary.
+
+Auth and Crypto traffic bypasses both [Job rate budgets](ASYNC_JOBS.md#84-global-and-per-user-rate-limits)
+and creates no Job reservations. An oversized Job can consume global and
+owner admission before its 413 response, without reserving a registry entry
+or submitting work. Job media failures keep `JOB_UNSUPPORTED_MEDIA_TYPE`.
+Listing and cancellation still require empty bodies. Quotas, cancellation,
+deadlines, retention and shutdown follow the [Job lifecycle](ASYNC_JOBS.md#6-job-lifecycle).
+
+#### Failure precedence and recovery
+
+With valid framing and compatible media, complete oversized malformed JSON
+fails with 413 before Jackson. Under-limit unreadable JSON returns 400.
+An I/O failure propagates, and a short read against a declared length raises
+`EOFException`. Neither path dispatches the partial body to MVC. In the
+[embedded HTTP tests](TESTING.md#request-size-and-workload-verification),
+four truncated fixed-length requests produced `ClientAbortException` and
+HTTP 400. Later valid requests succeeded. A container or a broken connection
+can prevent delivery of any application JSON response.
+
+#### Concurrent request isolation
+
+[JsonRequestHttpIntegrationTest](../src/test/java/io/github/bagpiper1458/cryptoflow/controller/JsonRequestHttpIntegrationTest.java)
+coordinated accepted and oversized requests for different identities.
+Responses and persisted operations stayed with their owners. Size rejection
+skipped password work, user creation, token issuance and cipher execution.
+The test also checked recovery and used real Job submissions as controls
+for rate, registry and executor observations.
+
+#### Resource and transport limitations
+
+The probe bounds application body reads per request. HTTP framing and total
+network traffic fall outside that count. Servlet buffers, temporary arrays,
+Jackson objects, decoded inputs and overlapping calls add memory use.
+There is no fixed peak heap guarantee. CPU scheduling, heap, request threads
+and JDBC connections remain shared. Slow clients, connection limits and
+aggregate traffic require separate deployment controls.
+
 ## 2. Verification scope
 
 The eight classes below are the original Step 6.1 suite. The later
-[Job suites](TESTING.md#asynchronous-job-suites) and
-[resource management suites](TESTING.md#resource-management-suites)
+[Job suites](TESTING.md#asynchronous-job-suites),
+[resource management suites](TESTING.md#resource-management-suites) and
+[request-size suites](TESTING.md#request-size-and-workload-suites)
 have separate inventories.
 
 | Test class | Cases | Focus |
@@ -254,6 +424,7 @@ The [job registry](ASYNC_JOBS.md#7-thread-safety-and-atomic-admission)
 coordinates mutable state in a single JVM independently of these requests.
 The password limiter shares a permit count across requests. It keeps
 no per-user or per-IP state.
+The JSON filter stores no body or stream cursor across calls.
 
 [CryptoService](../src/main/java/io/github/bagpiper1458/cryptoflow/service/CryptoService.java) records an operation
 only after successful encryption or decryption. On the normal request
@@ -269,6 +440,7 @@ isolation. The snapshot tests measure it on the reader's connection.
 
 ## 5. Concurrent registration and database uniqueness
 
+An oversized registration stops before the service lookup or password work.
 [AuthService](../src/main/java/io/github/bagpiper1458/cryptoflow/service/AuthService.java) normalizes usernames
 with `Locale.ROOT`. An existence check can reject an existing account
 early. The [database unique constraint](../src/main/resources/db/migration/V2__create_users.sql)
@@ -328,6 +500,9 @@ without addressing a demonstrated shared-state defect.
 
 ## 7. Concurrent API persistence
 
+Step 6.5 verified that rejected bodies and invalid decoded workloads add
+no operation metadata. The following table preserves the earlier concurrency cases.
+
 Each pair below gives the expected new ENCRYPT and DECRYPT rows for
 one user. Decryption fixtures use the cipher directly, so creating a
 payload adds no history entry.
@@ -353,6 +528,8 @@ order.
 These Step 6.1 tests check principal isolation and thread reuse. The
 [password budget](#step-64-password-work-admission) limits concurrent
 hashing independently of the identity in the security context.
+The [JSON gate](#bounded-json-request-processing) runs before password
+admission and preserves the earlier bearer authentication checks.
 
 Four concurrent logins exercise BCrypt and JWT generation. The tests
 decode the signed responses, check identity claims and call
@@ -548,6 +725,10 @@ to that backend inventory.
 cases and the 347 cases selected by the Job command, including one new
 authentication OpenAPI case. Both sets also ran in the 685-case backend suite.
 
+[Step 6.5.6](TESTING.md#phase-65-local-verification) covered 113 request-size,
+26 resource and 352 asynchronous cases. The 22 shared OpenAPI cases bring
+the distinct focused count to 469, all included in the 769-case backend run.
+
 ## 13. Test execution and reproducibility
 
 Use JDK 21, the Maven Wrapper and Docker Engine. The
@@ -556,6 +737,8 @@ run from the repository root. The worker settings below refer to the
 eight Step 6.1 suites. Each manages its own worker pool without global JUnit
 parallel execution or sleeps to order calls. For Step 6.4, use the
 [resource selector](TESTING.md#resource-management-suites).
+For Step 6.5, run the [request-size selector](TESTING.md#request-size-and-workload-suites)
+to include both controlled streams and real HTTP/1.1 framing.
 Bounded latches, barriers and completion signals establish the interleavings.
 
 | Suite | Pool size | Coordination and wait limit | Execution timeout | Termination wait |
@@ -583,6 +766,9 @@ and do not set performance targets.
 
 ## 14. Security and database safety
 
+- Treat buffered bodies as sensitive. Never log or persist request bytes,
+  passwords, bearer tokens, keys, plaintext, ciphertext or AAD in diagnostics
+  or operation history. Request scope does not guarantee secure erasure.
 - Keep the small test pool and controllable encoder confined to isolated
   contexts. Release gates and borrowed connections even on failure. Close
   only test-owned contexts and executors.
@@ -616,6 +802,9 @@ and do not set performance targets.
   physical isolation or production throughput and latency guarantees.
   Sustained stress, comprehensive abuse prevention and multi-instance
   coordination remain open.
+- Step 6.5 covered selected HTTP/1.1 boundaries and interrupted uploads.
+  [Bounded reads](#resource-and-transport-limitations) alone cannot prevent
+  denial of service or predict throughput under sustained load.
 - Injecting a persistence exception does not simulate a database outage,
   storage failure or ambiguous commit after a connection loss.
 - Offset pagination can shift between requests. Clients that need a

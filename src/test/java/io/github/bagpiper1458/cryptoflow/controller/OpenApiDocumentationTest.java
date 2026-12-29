@@ -14,6 +14,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -25,6 +28,9 @@ import io.github.bagpiper1458.cryptoflow.repository.CryptoOperationRepository;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import io.github.bagpiper1458.cryptoflow.repository.UserRepository;
+import io.github.bagpiper1458.cryptoflow.security.JobGlobalRateLimitFilter;
+import io.github.bagpiper1458.cryptoflow.security.JobRequestFilter;
+import io.github.bagpiper1458.cryptoflow.security.JsonRequestSizeFilter;
 import io.github.bagpiper1458.cryptoflow.security.JwtTokenService;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -408,6 +414,8 @@ class OpenApiDocumentationTest {
                 "INVALID_CRYPTO_INPUT",
                 "VALIDATION_FAILED",
                 "MALFORMED_REQUEST",
+                "REQUEST_TOO_LARGE",
+                "UNSUPPORTED_REQUEST_MEDIA_TYPE",
                 "DECRYPTION_FAILED",
                 "CRYPTO_OPERATION_FAILED",
                 "USERNAME_ALREADY_EXISTS",
@@ -704,6 +712,91 @@ class OpenApiDocumentationTest {
                 assertEquals("no-store", docs.read(response + ".headers['Cache-Control'].schema.example"));
             }
         }
+    }
+
+    @Test
+    void shouldDocumentBoundedJsonRequestsWithoutReplacingJobErrors() throws Exception {
+        var docs = getOpenApi();
+        for (String path : List.of("/api/v1/auth/register", "/api/v1/auth/login", ENCRYPT_URL, DECRYPT_URL)) {
+            String responses = "$.paths['" + path + "'].post.responses";
+            String limit = path.contains("/auth/") ? "4096" : "393216";
+            String size = docs.read(responses + "['413'].description", String.class);
+            assertTrue(size.contains("REQUEST_TOO_LARGE"));
+            assertTrue(size.contains(limit + " bytes"));
+            assertTrue(docs.read(responses + "['415'].description", String.class)
+                .contains("UNSUPPORTED_REQUEST_MEDIA_TYPE"));
+            for (String code : List.of("413", "415")) {
+                String response = responses + "['" + code + "']";
+                assertEquals(ERROR_SCHEMA_REF, docs.read(response + ".content['application/json'].schema['$ref']"));
+                assertEquals(Set.of("Cache-Control"), docs.read(response + ".headers", Map.class).keySet());
+                assertEquals("no-store", docs.read(response + ".headers['Cache-Control'].schema.example"));
+            }
+        }
+        assertTrue(docs.read("$.paths['/api/v1/jobs/matrix'].post.responses['413'].description", String.class)
+            .contains("JOB_REQUEST_TOO_LARGE"));
+    }
+
+    @Test
+    void shouldApplySizeChecksOnceAfterJobAndSecurityFilters(@Autowired SecurityFilterChain chain,
+            @Autowired org.springframework.context.ApplicationContext context) {
+        var types = chain.getFilters().stream().map(Object::getClass).toList();
+        int previous = -1;
+        for (Class<?> type : List.of(JobGlobalRateLimitFilter.class, BearerTokenAuthenticationFilter.class,
+                AuthorizationFilter.class, JobRequestFilter.class, JsonRequestSizeFilter.class)) {
+            int index = types.indexOf(type);
+            assertTrue(index > previous, type.getSimpleName());
+            assertEquals(index, types.lastIndexOf(type));
+            previous = index;
+        }
+        assertTrue(context.getBeansOfType(JsonRequestSizeFilter.class).isEmpty());
+    }
+
+    @Test
+    void shouldAuthenticateBeforeCheckingOversizedJson() throws Exception {
+        mockMvc.perform(post(ENCRYPT_URL).contentType(MediaType.APPLICATION_JSON).content("!".repeat(393217)))
+            .andExpect(status().isUnauthorized())
+            .andExpect(header().exists("WWW-Authenticate"));
+        mockMvc.perform(post("/api/v1/auth/login").header("Authorization", "Bearer invalid")
+                .contentType(MediaType.APPLICATION_JSON).content("!".repeat(4097)))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+        mockMvc.perform(post("/api/v1/users/me").header("Authorization", authorizationHeader())
+                .contentType(MediaType.APPLICATION_JSON).content("!".repeat(4097)))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void shouldRejectOversizedJsonBeforeBindingAndPreserveMvcErrors() throws Exception {
+        for (String path : List.of("/api/v1/auth/register", "/api/v1/auth/login", ENCRYPT_URL, DECRYPT_URL)) {
+            boolean crypto = path.contains("/crypto/");
+            int limit = crypto ? 393216 : 4096;
+            for (String body : List.of("", "{", "{}" + " ".repeat(limit - 2), "!".repeat(limit + 1))) {
+                var request = post(path).contentType(MediaType.APPLICATION_JSON).content(body);
+                if (crypto) {
+                    request.header("Authorization", authorizationHeader());
+                }
+                String code = body.length() > limit ? "REQUEST_TOO_LARGE"
+                    : body.length() == limit ? "VALIDATION_FAILED" : "MALFORMED_REQUEST";
+                mockMvc.perform(request)
+                    .andExpect(status().is(body.length() > limit ? 413 : 400))
+                    .andExpect(jsonPath("$.code").value(code))
+                    .andExpect(header().string("Cache-Control", "no-store"));
+            }
+        }
+    }
+
+    @Test
+    void shouldLeaveCharsetAndMissingTypeHandlingCompatibleWithMvc() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/register").contentType("application/json;charset=UTF-16")
+                .content("{}".getBytes(StandardCharsets.UTF_16)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mockMvc.perform(post("/api/v1/auth/login").content("{}"))
+            .andExpect(status().isUnsupportedMediaType());
+        mockMvc.perform(post(DECRYPT_URL).header("Authorization", authorizationHeader())
+                .contentType(MediaType.APPLICATION_JSON).header("Content-Encoding", "gzip").content("{}"))
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("UNSUPPORTED_REQUEST_MEDIA_TYPE"));
     }
 
     @Test

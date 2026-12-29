@@ -195,6 +195,19 @@ chunk-load error recovery policy and automated tests remain future work.
 Production deployment must preserve SPA routing and provide appropriate asset
 and API hosting; Vite preview is a local verification tool, not production hosting.
 
+### Step 6.5 local bundle observations
+
+On 2026-12-29 (UTC+08:00), TypeScript compilation and the Vite production
+build passed. Vite transformed 3,005 modules, preserving eight lazy-loaded
+pages. ESLint reported zero errors and zero warnings. The emitted sizes
+matched [Step 6.4](#step-64-local-bundle-observations).
+
+| JavaScript | Minified | Gzip |
+|---|---:|---:|
+| Main entry | 341.05 kB | 110.76 kB |
+| JobsPage (independent chunk) | 24.94 kB | 8.49 kB |
+| CategoricalChart (largest) | 358.00 kB | 104.16 kB |
+
 ### Step 6.4 local bundle observations
 
 On 2026-12-28 (UTC+08:00), TypeScript compilation and Vite production
@@ -296,7 +309,7 @@ Statistics and history wrappers accept optional abort signals. The history API s
 - Existing authenticated AES-GCM endpoints perform encryption and decryption. Results can be copied, and users can navigate to the opposite operation or dashboard. Keys and AAD must be retained by the caller; sensitive values are not transferred automatically between pages.
 - A request guard and disabled fieldset prevent concurrent submissions from the same form. Optional `AbortSignal` support cancels the client request on unmount. Input edits and Clear remove stale results and errors; navigation and logout discard form state.
 - Successful operations update dashboard statistics, recent activity and history when the corresponding page is revisited.
-- No new dependencies, backend API changes, or database schema changes are required.
+- The API also accepts empty plaintext. The browser requires nonempty text for encryption. Both Crypto POSTs have a separate [393,216-byte JSON limit](#request-body-limits-and-recovery).
 
 This is a server-side text encryption demonstration, not a zero-knowledge or client-side encryption service. Base64 is an encoding, not encryption. Keys, plaintext and AAD are sent to the backend as applicable; the local HTTP environment must use test data only. Clipboard access can fail and copied values may remain in the system clipboard. Form cleanup is not secure memory erasure, and aborting a client request does not guarantee cancellation or rollback on the server. Duplicate-submission protection is not server-side idempotency. Files, binary input forms, and persistent key management are outside the current scope.
 
@@ -307,6 +320,7 @@ EncryptPage / DecryptPage -> CryptoForm (mode, authenticated session)
     -> prepareCryptoInput -> strict Base64 / UTF-8 utilities
     -> encrypt / decrypt (Bearer JWT, optional AbortSignal)
     -> POST /api/v1/crypto/encrypt or /crypto/decrypt
+    -> Bearer checks -> JSON body limit -> DTO and decoded input validation
     -> Spring Boot JCA AES-GCM -> successful operation metadata in MariaDB
     -> result display / explicit clipboard action
     -> Dashboard (refetch statistics and latest-five metadata on return)
@@ -534,6 +548,27 @@ The nine protected wrappers accept a token explicitly. The authentication provid
 
 The homepage checks application liveness on mount and on manual retry, and aborts outstanding status requests during cleanup. It does not continuously poll or check database readiness.
 
+### Request body limits and recovery
+
+The server counts the entire serialized JSON body, including whitespace
+and escapes. Registration and login allow **4,096 bytes** each. Encryption
+and decryption allow **393,216 bytes** each. Browser validation helps users
+correct individual fields. The server enforces the [body and workload limits](../README.md#json-request-body-limits)
+independently. Job submissions keep their [own 4,096-byte limit](../docs/ASYNC_JOBS.md#83-request-body-limits).
+
+For an application 413, [normalizeApiError](src/api/errors.ts) preserves
+`REQUEST_TOO_LARGE` and the public message “The request body exceeds the allowed size.”
+Explicit media or encoding rejection uses 415 `UNSUPPORTED_REQUEST_MEDIA_TYPE`.
+A proxy may return a different format. For a non-JSON 413 the fallback is
+“The request failed with HTTP status 413.” The UI does not display the
+proxy diagnostic.
+
+After a 413, `CryptoForm` keeps the authenticated session, restores the
+controls and shows no success or new result. Review the input, correct it
+and submit again. The [tested interactions](#step-65-request-size-compatibility-tests)
+sent no automatic POST retries. A 413 does not trigger the current-token
+401 handler.
+
 ## Authentication
 
 - Registration and login forms with client-side validation and backend error feedback.
@@ -552,6 +587,14 @@ and matching confirmation. The frontend rejects null characters in registration
 passwords. The backend remains authoritative for validation and credentials.
 Sign-in retrieves the user profile before establishing a session and redirects
 to the dashboard. The expiry deadline uses the login response `expiresIn`.
+
+### Authentication request size recovery
+
+A [body-size rejection](#request-body-limits-and-recovery) leaves the user
+on the registration or login page, anonymous and able to edit the form.
+No profile lookup or success redirect follows the error. Check the request
+size before submitting again. Waiting alone cannot reduce the body size.
+This differs from temporary password capacity exhaustion.
 
 ### Authentication capacity recovery
 
@@ -589,6 +632,11 @@ open DevTools Network, select JS, disable cache, refresh the homepage, and then
 navigate to Benchmarks using an in-app link. Check the entry request, then the
 on-demand benchmark and chart requests. Test the route fallback with slow-network
 emulation, then restore normal throttling.
+
+Step 6.5.6 passed **330 Vitest tests in 17 files**, including 31 in
+`AuthIntegration.test.tsx` and 33 in `CryptoForm.test.tsx`. Step 6.5 added
+or updated frontend tests without modifying production frontend source.
+See the [focused commands](../docs/TESTING.md#frontend).
 
 Step 6.4.6 passed 325 Vitest cases in 17 files, including the two
 [authentication recovery cases](#step-64-overload-compatibility-tests).
@@ -696,8 +744,9 @@ checking (`onUnhandledFrame: 'error'`).
 React Testing Library and user-event exercise real React components, hooks,
 utilities and Axios requests. MSW supplies controlled HTTP responses rather
 than requiring a running Spring Boot service or MariaDB instance. The
-authentication suite uses the real AuthProvider with a test router; other
-component suites supply an authenticated context fixture. Test tokens and
+authentication suite and the Crypto request-size recovery scenarios use
+the real `AuthProvider` with `MemoryRouter`. Other component scenarios use
+authenticated context fixtures where appropriate. Test tokens and
 payloads are synthetic, not real JWTs or AES-GCM results. Dashboard chart
 rendering is mocked while the real distribution calculation and chart-data
 selection are exercised. Responsive DOM content is checked, but native
@@ -744,6 +793,26 @@ not one combined runner.
   statistics/history states, server-side pagination and page-size reset,
   maximum accessible page, out-of-range and empty-state recovery, request
   efficiency, refresh/retry, unmount cancellation signals and session reset.
+
+#### Step 6.5 request size compatibility tests
+
+[AuthIntegration.test.tsx](src/components/AuthIntegration.test.tsx) grew
+from 29 to 31 cases. The registration and login scenarios retained 503
+coverage and added 413 responses through MSW. Each checked the exact
+message, unchanged route, anonymous state, enabled controls and zero
+profile requests. One POST had been sent after the error settled and
+after focus moved. Explicit resubmission sent the second POST. Successful
+registration redirected to `/login?registered=1` while still anonymous.
+Successful login loaded one profile and reached `/dashboard`.
+
+[CryptoForm.test.tsx](src/components/crypto/CryptoForm.test.tsx) grew
+from 30 to 33 cases. Encryption and decryption each retained the session
+and showed no result after a 413. Controls became usable again. Clearing
+the optional AAD left the POST count at one. The next submit sent exactly
+one additional POST, cleared the error and displayed the expected result.
+The third case checked the non-JSON proxy fallback. MSW supplied these
+responses to valid client-side inputs. The [embedded HTTP tests](../docs/TESTING.md#request-size-and-workload-verification)
+checked the server's actual byte limits.
 
 #### Step 6.4 overload compatibility tests
 
@@ -822,6 +891,10 @@ Vitest/jsdom/MSW suites, these tests use an actual Chromium browser,
 the React application, the real Spring Boot HTTP API, JWT authentication,
 Flyway migrations and MariaDB persistence. API requests used to seed
 synthetic users/operations also go through the real backend.
+
+Step 6.5.6 passed all 87 existing Chromium tests in eight specs with no
+skips, retries or flaky outcomes. No new Playwright case exercised 413.
+The [MSW scenarios](#step-65-request-size-compatibility-tests) cover UI recovery.
 
 Step 6.4.6 passed the same 87 tests in eight specs as Step 6.3, with
 zero skips or retries in the [isolated browser run](../docs/TESTING.md#isolated-browser-e2e).
@@ -1066,14 +1139,15 @@ for reproducing tests on a workstation.
 
 Step 5.6 enforces coverage in addition to unit and component test success.
 
-| Metric | Phase 5 | Step 6.3 local | Step 6.4 local | Global minimum |
-|---|---:|---:|---:|---:|
-| Statements | 75.35% | 88.24% | 88.24% | 70% |
-| Branches | 76.98% | 86.56% | 86.56% | 70% |
-| Functions | 62.84% | 81.36% | 81.36% | 60% |
-| Lines | 75.53% | 88.20% | 88.20% | 70% |
+| Metric | Phase 5 | Step 6.3 local | Step 6.4 local | Step 6.5 local | Global minimum |
+|---|---:|---:|---:|---:|---:|
+| Statements | 75.35% | 88.24% | 88.24% | 88.24% | 70% |
+| Branches | 76.98% | 86.56% | 86.56% | 86.56% | 70% |
+| Functions | 62.84% | 81.36% | 81.36% | 81.36% | 60% |
+| Lines | 75.53% | 88.20% | 88.20% | 88.20% | 70% |
 
-All four gates passed. See the [Step 6.4 V8 counters](../docs/TESTING.md#step-64-vitest-v8-results).
+All four gates passed. The [Step 6.5 V8 counters](../docs/TESTING.md#step-65-vitest-v8-results)
+matched the [Step 6.4 V8 counters](../docs/TESTING.md#step-64-vitest-v8-results).
 
 The existing `frontend/vitest.config.ts` retains test discovery,
 Node/jsdom configuration, V8 provider, coverage include/exclude
@@ -1107,7 +1181,7 @@ Test-Path coverage/coverage-final.json
 Test-Path coverage/lcov.info
 ```
 
-Expect 325 passing tests, exit code 0 and three nonempty report files.
+Expect 330 passing tests, exit code 0 and three nonempty report files.
 The following diagnostic checks failure behavior without modifying tracked settings.
 
 ```powershell
@@ -1319,6 +1393,12 @@ default 500 kB warning was absent.
 
 ### Testing scope
 
+The [Step 6.5 local regression](../docs/TESTING.md#phase-65-local-verification)
+on 2026-12-29 (UTC+08:00) passed **1,186 distinct cases** across 769
+backend, 330 Vitest and 87 Chromium tests. All six gates passed.
+
+#### Step 6.4 verification history
+
 The [Step 6.4 local regression](../docs/TESTING.md#phase-64-local-verification)
 on 2026-12-28 (UTC+08:00) passed **1,097 distinct cases** across 685
 backend, 325 Vitest and 87 Chromium tests. All six gates passed.
@@ -1472,5 +1552,10 @@ for backend results and report-generation instructions.
 
 - [x] Verify safe authentication overload feedback and explicit resubmission with MSW
 - [x] Run all 325 Vitest cases, the V8 gates, production build, lint and 87 isolated Chromium cases
+
+### Step 6.5 local verification
+
+- [x] Verify 413 feedback, session handling and explicit resubmission for all four forms
+- [x] Pass 330 Vitest tests, all four V8 gates, production build, ESLint and 87 isolated Chromium tests
 
 See the [main project documentation](../README.md) for backend architecture, API documentation, and cryptographic benchmark results.

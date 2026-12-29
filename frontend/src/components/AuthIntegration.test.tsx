@@ -690,12 +690,23 @@ describe('Login integration', () => {
   })
 })
 
-describe('Authentication capacity recovery', () => {
+describe.each([
+  {
+    title: 'Authentication capacity recovery',
+    status: 503,
+    code: 'AUTH_SERVICE_UNAVAILABLE',
+    message: 'The authentication service is temporarily unavailable. Please try again later.',
+  },
+  {
+    title: 'Authentication request size recovery',
+    status: 413,
+    code: 'REQUEST_TOO_LARGE',
+    message: 'The request body exceeds the allowed size.',
+  },
+])('$title', ({ status, code, message }) => {
   it.each(['register', 'login'] as const)(
     'handles a %s overload and sends another POST only on explicit resubmission',
     async (mode) => {
-      const message =
-        'The authentication service is temporarily unavailable. Please try again later.'
       const registering = mode === 'register'
       const posts: string[] = []
       let recovered = false
@@ -705,8 +716,8 @@ describe('Authentication capacity recovery', () => {
         posts.push(action)
         if (!recovered) {
           return HttpResponse.json(
-            { code: 'AUTH_SERVICE_UNAVAILABLE', message },
-            { status: 503, headers: { 'Cache-Control': 'no-store' } },
+            { code, message },
+            { status, headers: { 'Cache-Control': 'no-store' } },
           )
         }
 
@@ -743,6 +754,8 @@ describe('Authentication capacity recovery', () => {
       })
       expect(submit).toBeEnabled()
       expect(screen.getByLabelText('Username')).toBeEnabled()
+      expect(screen.getByLabelText('Password')).toBeEnabled()
+      expect(profiles).toBe(0)
       expect(posts).toEqual([mode])
 
       // Complete another interaction without submitting after the server recovers.

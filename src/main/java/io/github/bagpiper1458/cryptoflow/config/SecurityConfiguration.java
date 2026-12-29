@@ -20,6 +20,7 @@ import io.github.bagpiper1458.cryptoflow.security.SecurityErrorHandler;
 import io.github.bagpiper1458.cryptoflow.security.JobGlobalRateLimitFilter;
 import io.github.bagpiper1458.cryptoflow.security.JobRateLimiter;
 import io.github.bagpiper1458.cryptoflow.security.JobRequestFilter;
+import io.github.bagpiper1458.cryptoflow.security.JsonRequestSizeFilter;
 import io.github.bagpiper1458.cryptoflow.security.UserJwtAuthenticationConverter;
 
 @Configuration(proxyBeanMethods = false)
@@ -55,6 +56,7 @@ public class SecurityConfiguration {
                 BearerTokenAuthenticationFilter.class)
             .addFilterAfter(new JobRequestFilter(jobRateLimiter, jsonMapper),
                 AuthorizationFilter.class)
+            .addFilterAfter(new JsonRequestSizeFilter(jsonMapper), JobRequestFilter.class)
             .csrf(AbstractHttpConfigurer::disable)
 
             .sessionManagement(session ->
