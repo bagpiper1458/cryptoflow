@@ -29,6 +29,8 @@ import { http, HttpResponse } from 'msw/http'
 
 import { AuthContext } from '../../contexts/AuthContext'
 import type { AuthContextValue } from '../../contexts/AuthContext'
+import AuthProvider from '../../contexts/AuthProvider'
+import { useAuth } from '../../hooks/useAuth'
 
 import EncryptPage from '../../pages/EncryptPage'
 import DecryptPage from '../../pages/DecryptPage'
@@ -38,6 +40,8 @@ import { server } from '../../test/mocks/server'
 import {
   API_BASE_URL,
   TEST_ACCESS_TOKEN,
+  TEST_PASSWORD,
+  TEST_USERNAME,
   TEST_USER,
 } from '../../test/mocks/handlers'
 
@@ -640,6 +644,96 @@ describe('Cryptographic input validation', () => {
       expectNoCryptoRequests()
     },
   )
+})
+
+function SignedInForm({ mode }: { mode: CryptoMode }) {
+  const { signIn, isAuthenticated } = useAuth()
+  if (!isAuthenticated) {
+    return (
+      <button onClick={() => void signIn({
+        username: TEST_USERNAME,
+        password: TEST_PASSWORD,
+      })}>
+        Start test session
+      </button>
+    )
+  }
+  return mode === 'encrypt' ? <EncryptPage /> : <DecryptPage />
+}
+
+describe('Crypto request size recovery', () => {
+  it.each(['encrypt', 'decrypt'] as const)(
+    'keeps the session after a %s 413 and sends only the explicit correction',
+    async (mode) => {
+      const user = userEvent.setup()
+      const encrypting = mode === 'encrypt'
+      const message = 'The request body exceeds the allowed size.'
+      const output = encrypting ? 'Encrypted Payload (Base64)' : 'Decrypted Plaintext (UTF-8)'
+      const posts: boolean[] = []
+      let recovered = false
+      server.use(
+        http.post(encrypting ? ENCRYPT_URL : DECRYPT_URL, async ({ request }) => {
+          const body = await request.json() as { aadBase64: string }
+          posts.push(request.headers.get('Authorization') === `Bearer ${TEST_ACCESS_TOKEN}`
+            && body.aadBase64 === (recovered ? '' : UNICODE_AAD_BASE64))
+          if (!recovered) {
+            return HttpResponse.json(
+              { code: 'REQUEST_TOO_LARGE', message },
+              { status: 413, headers: { 'Cache-Control': 'no-store' } },
+            )
+          }
+          return HttpResponse.json(encrypting
+            ? { payloadBase64: PAYLOAD }
+            : { plaintextBase64: PLAINTEXT_BASE64 })
+        }),
+      )
+
+      render(
+        <MemoryRouter>
+          <AuthProvider>
+            <SignedInForm mode={mode} />
+          </AuthProvider>
+        </MemoryRouter>,
+      )
+      await user.click(screen.getByRole('button', { name: 'Start test session' }))
+      await screen.findByLabelText('Encryption Key')
+      fillForm(mode, KEY, encrypting ? PLAINTEXT : PAYLOAD, UNICODE_AAD)
+      await user.click(submitButton(mode))
+      expect(await screen.findByText(message)).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: /Result$/ })).not.toBeInTheDocument()
+      expect(screen.queryByLabelText(output)).not.toBeInTheDocument()
+      expect(screen.queryByText('Start test session')).not.toBeInTheDocument()
+      for (const control of [keyInput(), dataInput(mode), aadInput(), submitButton(mode)]) {
+        expect(control).toBeEnabled()
+      }
+      expect(posts).toEqual([true])
+
+      recovered = true
+      await user.clear(aadInput())
+      expect(posts).toEqual([true])
+      await user.click(submitButton(mode))
+      const result = await screen.findByLabelText<HTMLTextAreaElement>(output)
+      expect(result.value === (encrypting ? PAYLOAD : PLAINTEXT)).toBe(true)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(posts).toEqual([true, true])
+      expectNoCryptoRequests()
+    },
+  )
+
+  it('uses the safe HTTP fallback for a non-JSON proxy 413', async () => {
+    let posts = 0
+    server.use(http.post(ENCRYPT_URL, () => {
+      posts++
+      return HttpResponse.text('Proxy diagnostic', { status: 413 })
+    }))
+    const user = renderForm()
+    fillForm()
+    await user.click(submitButton())
+    expect(await screen.findByText('The request failed with HTTP status 413.')).toBeInTheDocument()
+    expect(screen.queryByText(/Proxy diagnostic/)).not.toBeInTheDocument()
+    expect(submitButton()).toBeEnabled()
+    expect(posts).toBe(1)
+  })
 })
 
 describe('Backend failures', () => {

@@ -1,11 +1,50 @@
 # CryptoFlow — Testing and Verification
 
-This guide records local verification through Step 6.4 and preserves the
-Step 6.3, Step 6.2, Phase 6.1 and Phase 5 results. See the [project README](../README.md),
+This guide records local verification through Step 6.5 and preserves earlier
+snapshots from Step 6.4 through Phase 5. See the [project README](../README.md),
 [frontend README](../frontend/README.md), [concurrency guide](CONCURRENCY.md)
 and [asynchronous job guide](ASYNC_JOBS.md).
 
 ## 1. Final regression summary
+
+### Phase 6.5 local verification
+
+**2026-12-29 (UTC+08:00).** Step 6.5.6 passed **1,186 distinct automated
+tests** and all [six coverage gates](#3-coverage-and-quality-gates).
+The [Step 6.4 baseline](#phase-64-local-verification) had 1,097 cases.
+AC-01 through AC-43 passed within their verified scope. AC-44 remains
+pending documentation, pull request review and GitHub Actions verification.
+
+| Layer | Scope | Passed | Failures / errors / skips | Added since Step 6.4 |
+|---|---|---:|---:|---:|
+| Standard backend | 68 executable classes | 769 | 0 / 0 / 0 | 84 |
+| Vitest | 17 files | 330 | 0 / 0 / 0 | 5 |
+| Playwright | 8 Chromium specs | 87 | 0 / 0 / 0 | 0 |
+| **Distinct cases** | **All three layers** | **1,186** | **0 / 0 / 0** | **89** |
+
+| Step 6.5.6 run | Passed executions |
+|---|---:|
+| [Request-size selector](#request-size-and-workload-suites) | 113 |
+| [Authentication resource selector](#resource-management-suites) | 26 |
+| [Asynchronous Job selector](#asynchronous-job-suites) | 352 |
+| Benchmark-profile backend | 769 |
+| Standard backend | 769 |
+| Vitest | 330 |
+| Playwright | 87 |
+| **Total executions** | **2,446** |
+
+The three focused runs made 491 executions. The request-size and Job
+selectors both include all 22 OpenAPI cases, leaving **469 distinct
+focused backend cases**. Both full Maven profiles ran the same 769 test
+identities, including all 469. The five Maven invocations account for
+2,029 executions. No test retries or flaky records were reported. JMH
+discovery and smoke configurations do not count toward either test total.
+
+The locked npm install reported zero vulnerabilities. TypeScript compilation
+and the [Vite production build](../frontend/README.md#step-65-local-bundle-observations)
+passed with all eight page chunks. ESLint reported zero errors and zero
+warnings. The [isolated browser run](#isolated-browser-e2e) and cleanup
+also passed. These results describe local verification only.
 
 ### Phase 6.4 local verification
 
@@ -157,6 +196,7 @@ PR and its post-merge verification remain release-stage checks.
 |---|---|---|
 | Backend unit | Arithmetic, matrix implementation, AES, input validation, error handling | Java/JUnit, test doubles where appropriate |
 | Backend integration | REST contracts, JWT, persistence, ownership, security and migration | Spring Boot, MockMvc, MariaDB Testcontainers, Flyway |
+| JSON request boundaries | Bounded reads, security order, body and decoded limits, side effects and recovery | Instrumented streams, MockMvc, HTTP/1.1 loopback, embedded Tomcat and isolated MariaDB |
 | Authentication resources | Shared BCrypt admission, rejection, permit recovery, transaction and pool boundaries | Controlled delegates, Spring contexts, MockMvc, embedded Tomcat and isolated MariaDB |
 | Job unit and service | Admission, snapshot consistency, cancellation races, deadlines, quota recovery and shutdown | Java 21, Spring context, controlled clocks and worker gates |
 | Job HTTP transport | Chunked submission at 4,096 and 4,097 bytes, empty-body checks for listing and cancellation, multi-user saturation and recovery | HTTP client, embedded Tomcat, signed JWTs and MariaDB Testcontainers |
@@ -170,7 +210,7 @@ authenticated encryption uses JCA AES-128-GCM; experimental benchmark
 results do not establish improvements in application-level latency.
 
 ### Backend verification
-The 65 classes count concrete Surefire suites. The abstract
+The 68 classes count concrete Surefire suites. The abstract
 `MatrixMultiplierContractTest` supplies shared tests to
 `NaiveMatrixMultiplierTest` and `DynamicMatrixMultiplierTest`.
 
@@ -202,6 +242,35 @@ to the original 251 JUnit tests. The Phase 5 suite included the following checks
 The JUnit cases above contain the exhaustive and differential comparisons.
 The totals count each test case once.
 
+### Request size and workload verification
+
+| Test class | Cases | Added since Step 6.4 | Evidence |
+|---|---:|---:|---|
+| `JsonRequestSizeFilterTest` | 58 | 58 | Route matching, no stream access on declared overflow, fragmented reads, probe bounds, cursor isolation and failures |
+| `JsonRequestBoundaryIntegrationTest` | 9 | 9 | MockMvc, password saturation, service entry, maximum AES-GCM round trip, UTF-16 binding and persistence |
+| `JsonRequestHttpIntegrationTest` | 8 | 8 | Embedded Tomcat, real fixed and chunked requests, error precedence, interrupted uploads, concurrency, recovery and Job accounting |
+| `CryptoInputDecoderTest` | 16 | 4 | Padded and unpadded Base64, multibyte data and decoded limits within identical encoded lengths |
+| `OpenApiDocumentationTest` | 22 | 5 | Generated API inventory, 413/415 schemas and headers, filter order, authentication and MVC compatibility |
+| **Request-size selector** | **113** | **84** | **Five classes** |
+
+The [HTTP tests](../src/test/java/io/github/bagpiper1458/cryptoflow/controller/JsonRequestHttpIntegrationTest.java)
+observed fixed `Content-Length` and chunked transfer without a declared
+length on all four POSTs. Legal trailing whitespace brought valid bodies to
+4,096 or 393,216 bytes and one byte over. Exact-limit operations succeeded.
+Oversized malformed JSON returned 413 before parsing, while short malformed
+JSON returned 400. Tests also checked 401 before size enforcement and
+explicit 415 rejection before overflow. Each route recovered after a
+controlled incomplete fixed-length upload.
+
+The filter unit tests measure application bytes consumed. An understated
+length on a controlled stream says nothing about which HTTP frames Tomcat
+accepts. MockMvc separately established that an oversized login skips both
+real and dummy password checks and issues no JWT. Rejected registrations
+created no users. Oversized Crypto calls skipped the service and cipher.
+Invalid decoded inputs and failed decryption authentication added no
+metadata. See [request processing](CONCURRENCY.md#bounded-json-request-processing)
+for the different rejection points.
+
 ### Resource management verification
 
 | New test class | Cases | Evidence |
@@ -220,8 +289,9 @@ passwords again returned 401. A separate controlled delegate failure
 returned HTTP 500 without exposing internal details. A subsequent login
 succeeded while the other slot was still occupied.
 
-The additional `OpenApiDocumentationTest` case belongs to the asynchronous
-selector. It verifies the 503 response on both registration and login.
+The Step 6.4 `OpenApiDocumentationTest` addition verifies the 503 response
+on both public authentication operations. It now runs in both the request-size
+and asynchronous selectors, outside the five resource classes.
 The [lifecycle guide](CONCURRENCY.md#step-64-password-work-admission)
 distinguishes direct observations from limits on what these schedules prove.
 
@@ -233,13 +303,13 @@ distinguishes direct observations from limits on what these schedules prove.
 | `cryptoValidation.test.ts` | 34 |
 | `formatters.test.ts` | 20 |
 | `BackendStatus.test.tsx` | 8 |
-| `AuthIntegration.test.tsx` | 29 |
-| `CryptoForm.test.tsx` | 30 |
+| `AuthIntegration.test.tsx` | 31 |
+| `CryptoForm.test.tsx` | 33 |
 | `DashboardPage.test.tsx` | 16 |
 | `HistoryPage.test.tsx` | 26 |
 | `jobApi.test.ts`, `jobErrors.test.ts`, `useJobs.test.tsx`, `useJobActions.test.tsx`, `useJobPolling.test.tsx` | 84 |
 | `JobsPage.test.tsx`, `MatrixJobForm.test.tsx`, `JobList.test.tsx`, `JobDetails.test.tsx` | 47 |
-| **Total (17 files)** | **325** |
+| **Total (17 files)** | **330** |
 
 Utilities cover strict Base64 and UTF-8 conversion, Unicode rejection,
 AES key and payload validation, AAD/size boundaries and formatting.
@@ -247,6 +317,10 @@ Component suites exercise loading, success, errors, retry, form
 validation, authenticated requests, session lifecycle, statistics,
 pagination, refresh and cancellation-related behavior. MSW isolates
 HTTP responses; these tests do not require a live application database.
+Step 6.5 retained the two parameterized 503 interactions and added
+[two Auth and three Crypto 413 cases](../frontend/README.md#step-65-request-size-compatibility-tests).
+The historical comparison uses counts and scenario coverage where complete
+prior individual test IDs were unavailable.
 
 ### Browser end-to-end verification
 
@@ -266,8 +340,38 @@ These tests use the real API and database rather than MSW. Authentication
 credentials are intentionally held in memory and the suite verifies that
 reloading clears the session and browser storage does not persist them.
 Synthetic accounts and operations are used only in the dedicated E2E stack.
+Step 6.5 added no Playwright 413 cases. The backend HTTP suite verified
+the server responses and MSW exercised the UI recovery paths.
 
 ## 3. Coverage and quality gates
+
+### Phase 6.5 JaCoCo results
+
+The standard build ran JaCoCo `prepare-agent`, `report` and `check`.
+Both gates passed. The table uses report-level counters from
+`target/site/jacoco/jacoco.xml`. Changes are percentage points against
+[Step 6.4](#phase-64-jacoco-results).
+
+| Metric | Covered | Missed | Total | Coverage | Minimum | Change (pp) |
+|---|---:|---:|---:|---:|---:|---:|
+| Instructions | 7,694 | 196 | 7,890 | 97.52% | — | +0.07 |
+| Branches | 622 | 55 | 677 | 91.88% | 80% | +0.38 |
+| Lines | 1,710 | 66 | 1,776 | 96.28% | 90% | +0.05 |
+| Complexity | 651 | 65 | 716 | 90.92% | — | +0.35 |
+| Methods | 362 | 11 | 373 | 97.05% | — | +0.13 |
+| Classes | 115 | 0 | 115 | 100.00% | — | 0.00 |
+
+### Step 6.5 Vitest V8 results
+
+All four global thresholds passed. The report matched [Step 6.4](#step-64-vitest-v8-results)
+on all four metrics. On the frontend, Step 6.5 changed only tests.
+
+| Metric | Covered | Missed | Total | Coverage | Minimum | Change (pp) |
+|---|---:|---:|---:|---:|---:|---:|
+| Statements | 811 | 108 | 919 | 88.24% | 70% | 0.00 |
+| Branches | 593 | 92 | 685 | 86.56% | 70% | 0.00 |
+| Functions | 227 | 52 | 279 | 81.36% | 60% | 0.00 |
+| Lines | 763 | 102 | 865 | 88.20% | 70% | 0.00 |
 
 ### Phase 6.4 JaCoCo results
 
@@ -385,7 +489,7 @@ cryptographic verification.
 ### Frontend (Vitest 5.1.2 / V8)
 
 The table and per-directory observations here record the earlier Phase 5
-scope, reproduced globally in Step 6.2. See [current V8 results](#step-64-vitest-v8-results).
+scope, reproduced globally in Step 6.2. See [current V8 results](#step-65-vitest-v8-results).
 
 | Metric | Covered | Total | Coverage | Minimum |
 |---|---:|---:|---:|---:|
@@ -425,7 +529,7 @@ docker version
 .\mvnw.cmd clean verify
 ```
 
-Expect 685 passing tests, a JaCoCo coverage report, all coverage checks
+Expect 769 passing tests in 68 executable classes, a JaCoCo coverage report, all coverage checks
 met, `BUILD SUCCESS`. A plain `.\mvnw.cmd test` runs tests but is not
 the complete verification gate.
 
@@ -467,6 +571,20 @@ suite expects a controlled persistence error and checks the exact exception
 and transaction outcome. Investigate any unexpected error, timeout,
 skipped case or mismatch in the [combined results](CONCURRENCY.md#12-combined-regression-results).
 
+### Request size and workload suites
+
+From the repository root with Java 21 and Docker, run the five classes
+against isolated Testcontainers infrastructure.
+
+```powershell
+.\mvnw.cmd "-Dtest=JsonRequestSizeFilterTest,JsonRequestBoundaryIntegrationTest,JsonRequestHttpIntegrationTest,CryptoInputDecoderTest,OpenApiDocumentationTest" test
+```
+
+Expect [113 cases](#request-size-and-workload-verification). For each
+selector, inspect only fresh Surefire XML for its classes. Compare class
+and test names including parameter indices before a later clean build
+replaces the reports. Check for failures, errors, skips and retry records.
+
 ### Resource management suites
 
 Run from the repository root with JDK 21 and Docker. The integration
@@ -488,17 +606,18 @@ Ignore stale reports and check for failures, errors, skips and reruns.
 Run from the repository root with Java 21 and Docker available. At Step
 6.2 the first three groups had 94, 144 and 14 tests (252 in 19 classes).
 Step 6.3 recorded 99 + 155 + 18 = 272 cases in those classes and 346
-across all 27. The current 19 classes contain 99 + 156 + 18 = 273 cases.
-The increase comes from the authentication capacity check in
-`OpenApiDocumentationTest` (17 total, previously 16). Adding 56 listing
-and 18 cancellation cases gives **347 cases in 27 classes**. The historical
-increments of 63 and 31 also include changes to older classes.
+across all 27. Step 6.4 added one authentication OpenAPI case, reaching
+99 + 156 + 18 = 273 in 19 classes and 347 in 27. Step 6.5 added five
+more OpenAPI cases (17 to 22). The current first 19 classes contain
+99 + 161 + 18 = 278 cases. Adding 56 listing and 18 cancellation cases
+gives **352 cases in 27 classes**. The historical increments of 63 and 31
+also include changes to older classes.
 
 ```powershell
 # Executor and job processing (99)
 .\mvnw.cmd "-Dtest=JobExecutionConfigurationTest,BoundedJobExecutorTest,JobRegistryTest,MatrixJobProcessorTest,JobServiceTest,JobServiceIntegrationTest" test
 
-# HTTP API, security and OpenAPI (156)
+# HTTP API, security and OpenAPI (161)
 .\mvnw.cmd "-Dtest=MatrixJobRequestParserTest,JobRateLimiterTest,JobRequestFilterTest,JobControllerTest,JobApiIntegrationTest,JobApiConcurrencyIntegrationTest,JobHttpTransportIntegrationTest,OpenApiDocumentationTest" test
 
 # Concurrency and resource protection (18)
@@ -507,7 +626,7 @@ increments of 63 and 31 also include changes to older classes.
 # Listing (56)
 .\mvnw.cmd "-Dtest=JobListQueryParserTest,JobListingTest,JobListingConcurrencyTest,JobListingIntegrationTest" test
 
-# Combined regression, including the authentication OpenAPI case (347)
+# Combined regression, including all 22 OpenAPI cases (352)
 .\mvnw.cmd "-Dtest=JobExecutionConfigurationTest,BoundedJobExecutorTest,JobRegistryTest,MatrixJobProcessorTest,JobServiceTest,JobServiceIntegrationTest,MatrixJobRequestParserTest,JobRateLimiterTest,JobRequestFilterTest,JobControllerTest,JobApiIntegrationTest,JobApiConcurrencyIntegrationTest,JobHttpTransportIntegrationTest,OpenApiDocumentationTest,JobLifecycleConcurrencyTest,JobQuotaConcurrencyTest,JobShutdownConcurrencyTest,JobRouteProtectionIntegrationTest,JobCapacityHttpIntegrationTest,JobListQueryParserTest,JobListingTest,JobListingConcurrencyTest,JobListingIntegrationTest,QueuedTaskCancellationTest,JobCancellationConcurrencyTest,JobCancellationShutdownTest,JobCancellationIntegrationTest" test
 
 # Focused cancellation (18). To reproduce Step 6.3.7, run separately three times and inspect each result.
@@ -539,15 +658,16 @@ cd ..
 ```
 
 Expect 36 benchmark configurations derived from 360 archived measurement
-observations, unchanged generated data, 325 passing Vitest tests, all global
-V8 gates met and successful build and lint. See the [Step 6.4 chunk sizes](../frontend/README.md#step-64-local-bundle-observations).
+observations, unchanged generated data, 330 passing Vitest tests, all global
+V8 gates met and successful build and lint. See the [Step 6.5 chunk sizes](../frontend/README.md#step-65-local-bundle-observations).
 
-For targeted checks from `frontend/`, the first command selects 29
-authentication cases (27 before Step 6.4). The others select the five Job
-client and hook files and four UI files.
+From `frontend/`, the first command selects 31 authentication cases
+(29 at Step 6.4). The second adds 33 Crypto form cases for 64 total.
+The remaining commands select five Job client and hook files and four UI files.
 
 ```powershell
 npm.cmd run test -- src/components/AuthIntegration.test.tsx
+npm.cmd run test -- src/components/AuthIntegration.test.tsx src/components/crypto/CryptoForm.test.tsx
 npm.cmd run test -- src/api/jobApi.test.ts src/api/jobErrors.test.ts
 npm.cmd run test -- src/hooks/useJobs.test.tsx src/hooks/useJobActions.test.tsx src/hooks/useJobPolling.test.tsx
 npm.cmd run test -- src/pages/JobsPage.test.tsx src/components/jobs
@@ -573,6 +693,20 @@ for the backend and Playwright runner.
 | MariaDB host port | `127.0.0.1:3307` | `127.0.0.1:3306` |
 | Database and application DB user | `cryptoflow_e2e` | `cryptoflow` |
 | Compose project | `cryptoflow-e2e` | Normal development Compose project |
+
+Step 6.5.6 used a unique Compose project and a fresh volume with default
+environment-file loading disabled. Only child processes that needed them
+received temporary credentials. The application received no database root
+credentials. The verified standard JAR served the loopback API after
+MariaDB health, database identity and Flyway V1–V3 checks passed.
+
+Discovery and execution each found 87 tests in eight specs. The fresh HTML
+report's embedded JSON showed 87 distinct IDs with one passing result each,
+zero skips, retries or flaky outcomes. The last-run record agreed. After
+ownership checks and cleanup, independent inspection found no session
+containers, networks, volumes, server processes, temporary credential
+variables or listeners on 3307, 8081 and 5174. Pre-existing Docker resources
+remained in place. The reusable project in the table has its own volume.
 
 Step 6.4.6 used a disposable stack. Check ports first and choose a unique
 Compose project and fresh volume. Disable default `.env` loading and pass
@@ -737,6 +871,13 @@ benchmark data. These smoke runs check compatibility only, not
 performance claims. The published 36 configurations and 360 observations
 remain the archived baseline.
 
+On 2026-12-29 Step 6.5.6 passed 769/769 in the benchmark profile with
+JaCoCo skipped and 769/769 in the standard build with JaCoCo enabled.
+Discovery found 5/5 methods within 30 seconds. Matrix and AES each completed
+6/6 configurations within their separate 120-second deadlines (12/12 total).
+The three dataset hashes matched. Regeneration from 36 archived configurations
+and 360 primary observations reproduced the TypeScript file byte for byte.
+
 On 2026-12-28 Step 6.4.6 passed 685/685 in the benchmark profile with
 JaCoCo skipped by that profile. Discovery found 5/5 methods. Matrix and
 AES each completed 6/6 smoke configurations (12/12 total). The discovery
@@ -849,6 +990,19 @@ deliberately exercise invalid configuration, delegate failures and HikariCP
 acquisition timeouts. Check each diagnostic against its test and the fresh
 Surefire results before treating it as expected.
 
+Step 6.5.6 recorded 47 successful MariaDB Testcontainers startups without
+a recurrence of the historical TLS incident. Its cause remains unconfirmed.
+Five successful Maven invocations produced ten repository metadata HTTP 401
+warnings. Springdoc startup, Mockito self-attachment, JVM agent and class
+sharing warnings, and Shade overlap warnings did not block the builds.
+Four Playwright output lines matched a warning filter. Their full text was
+unavailable for classification. The test report contained no errors.
+
+The standard JAR's modification timestamp was in 1980. Freshness was
+confirmed by its creation time during the clean build, a byte comparison
+of all 128 packaged application classes and migrations against the new
+build output, and a SHA-256 recheck before E2E startup.
+
 | Symptom | Check |
 |---|---|
 | Maven fails before integration tests | Verify JDK 21, Docker Engine and Maven Wrapper; inspect Surefire output |
@@ -875,6 +1029,9 @@ Surefire results before treating it as expected.
 - The [concurrency review](CONCURRENCY.md#step-63-listing-and-cancellation-concurrency)
   distinguishes static identity checks from exercised shutdown orderings.
   The local suites did not measure production-scale load.
+- Step 6.5 verified [selected HTTP/1.1 boundaries](CONCURRENCY.md#failure-precedence-and-recovery)
+  and controlled concurrent requests. Proxy behavior, total network traffic,
+  peak heap use and sustained load were outside the measurements.
 - Step 6.4 verified [logical resource boundaries](CONCURRENCY.md#cross-workload-resource-boundaries)
   under controlled saturation. Neither these cases nor the dedicated
   context-close schedule establish physical isolation, immediate termination

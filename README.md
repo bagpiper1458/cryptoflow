@@ -53,15 +53,23 @@ The project focuses on:
 
 Under active development.
 
+**Step 6.5 implementation and full local verification complete (2026-12-29, UTC+08:00).**
+Four authentication and cryptographic POSTs enforce [JSON body limits](#json-request-body-limits)
+before MVC binding. The [local regression](docs/TESTING.md#phase-65-local-verification)
+passed **1,186 distinct tests** across the backend (769), Vitest (330)
+and Playwright (87), up 89 from Step 6.4. All six coverage gates,
+production build, ESLint, benchmark reproducibility and JMH compatibility
+checks passed. Documentation sign-off, PR review, GitHub Actions, merge,
+post-merge verification and issue closure remain pending.
+
 **Step 6.4 implementation and full local verification complete (2026-12-28, UTC+08:00).**
 [Password work admission](docs/CONCURRENCY.md#step-64-password-work-admission)
 bounds concurrent hashing and verification per application instance.
 The [local regression](docs/TESTING.md#phase-64-local-verification) passed
 **1,097 distinct tests** across the backend (685), Vitest (325) and
 Playwright (87), up 29 from Step 6.3. All six coverage gates, the
-production build, lint and JMH compatibility checks passed. PR review,
-GitHub Actions, squash merge, post-merge verification and issue closure
-require separate confirmation.
+production build, lint and JMH compatibility checks passed. This snapshot
+records local results before the Step 6.4 squash merge in PR #66.
 
 **Step 6.3 implementation and local verification complete (2026-12-27, UTC+08:00).**
 The [local regression](docs/TESTING.md#phase-63-local-verification) passed
@@ -351,6 +359,7 @@ limits remain the responsibility of the calling application.
 - Framework-independent JCA AES-GCM core behind a service layer.
 - Executable application JAR with the `app` classifier.
 - Twelve versioned REST endpoints, three public and nine protected by bearer JWTs.
+- [Bounded JSON reads](docs/CONCURRENCY.md#bounded-json-request-processing) for registration, login, encryption and decryption, including chunked requests.
 - Shared password-work capacity with immediate [HTTP 503 feedback](#authentication-api-contract) on saturation.
 - Owner-scoped matrix jobs with a dedicated worker pool, bounded queue,
   per-user quotas, rolling rate limits and five-minute terminal retention.
@@ -397,6 +406,7 @@ from all personal history and statistics queries.
 - Registration with lowercase-normalized usernames and a database uniqueness constraint.
 - BCrypt password hashing (cost factor 12); minimum 15 Unicode code points,
   maximum 72 UTF-8 bytes, with validation before hashing.
+- Both authentication POSTs check the 4,096-byte body limit before MVC binding, username lookup and password work. Bearer authentication can perform a separate user lookup earlier.
 - Registration and login share four concurrent BCrypt slots by default.
   The [instance setting](docs/CONCURRENCY.md#configuration-and-scope)
   accepts 1–32. This controls concurrency without a time-based request limit.
@@ -447,6 +457,7 @@ authorization remains enforced independently.
 - Twelve typed endpoint wrappers, including four for matrix jobs.
 - Explicit bearer-token arguments for the nine protected wrappers. The response interceptor handles rejection of the current session token.
 - Normalized backend JSON errors, HTTP failures, network failures, and timeouts.
+- [Request-size recovery](frontend/README.md#request-body-limits-and-recovery) with safe 413 feedback and explicit resubmission.
 - Landing-page status component with loading, connected, error, and manual retry states, plus cancellation on unmount.
 
 The status endpoint checks application liveness only. The UI uses all
@@ -457,6 +468,7 @@ request and response bodies.
 ### Frontend Authentication
 
 - Registration and login forms with client-side validation and backend error feedback.
+- [Size rejection](frontend/README.md#authentication-request-size-recovery) keeps the user anonymous on the same form without requesting a profile.
 - [Authentication capacity recovery](frontend/README.md#authentication-capacity-recovery) with safe feedback and explicit resubmission.
 - React authentication context, provider, and `useAuth` hook.
 - In-memory JWT session and user profile loaded through `GET /api/v1/users/me` after login.
@@ -500,7 +512,7 @@ The dashboard uses existing APIs; no backend API or database schema changes are 
 - Existing authenticated AES-GCM endpoints perform encryption and decryption. Results can be copied, and users can navigate to the opposite operation or dashboard. Keys and AAD must be retained by the caller; sensitive values are not transferred automatically between pages.
 - A request guard and disabled fieldset prevent concurrent submissions from the same form. Optional `AbortSignal` support cancels the client request on unmount. Input edits and Clear remove stale results and errors; navigation and logout discard form state.
 - Successful operations update dashboard statistics, recent activity and history when the corresponding page is revisited.
-- No new dependencies, backend API changes, or database schema changes are required.
+- A 413 restores controls, preserves the session and shows no new result. The user can correct the input and resubmit. On the frontend, Step 6.5 changed only tests.
 
 This is a server-side text encryption demonstration, not a zero-knowledge or client-side encryption service. Base64 is an encoding, not encryption. Keys, plaintext and AAD are sent to the backend as applicable; the local HTTP environment must use test data only. Clipboard access can fail and copied values may remain in the system clipboard. Form cleanup is not secure memory erasure, and aborting a client request does not guarantee cancellation or rollback on the server. Duplicate-submission protection is not server-side idempotency. Files, binary input forms, and persistent key management are outside the current scope.
 
@@ -637,15 +649,18 @@ Embedded Tomcat / Spring Security Filter Chain
     |  UserJwtAuthenticationConverter --> UserRepository (existence check)
     |  Public routes / authenticated routes / default deny
     |  Job routes only: per-user limit and input checks after authorization
+    |  JsonRequestSizeFilter: media and bounded body checks on four POSTs only
     v
 Spring MVC DispatcherServlet
     +-- StatusController --> StatusResponse
+    |   Auth and Crypto: Jackson binding and DTO Bean Validation before controller entry
     +-- AuthController --> AuthService / LoginService
     |       +-- Validate and look up the normalized username via UserRepository
     |       +-- PasswordWorkLimiter --> BCrypt PasswordEncoder on the request thread
     |       +-- After release: save registration or check credentials before issuing a JWT
-    +-- CryptoController --> CryptoService
-    |       +-- CryptoInputDecoder / Jakarta Bean Validation
+    +-- CryptoController
+    |       +-- CryptoInputDecoder (Base64 and decoded byte limits)
+    |       +-- CryptoService (validated user ID and decoded inputs)
     |       +-- AesGcmCipher --> JCA AES/GCM/NoPadding
     |       +-- On success: CryptoOperationRepository (validated user ID)
     +-- JobController --> JobService
@@ -660,6 +675,11 @@ Spring MVC DispatcherServlet
 SecurityErrorHandler / scoped controller error handlers --> ApiErrorResponse
 Responses --> Jackson JSON serialization / HTTP response
 ```
+
+The [request processing diagram](docs/CONCURRENCY.md#bounded-json-request-processing)
+shows where security, media and size checks can stop a request. The
+[workload diagram](docs/CONCURRENCY.md#layered-request-and-workload-protection)
+shows which operations reach BCrypt, AES-GCM or the Job executor.
 
 The cryptographic service delegates to the framework-independent JCA core.
 Each operation creates its own `Cipher`. The service does not retain
@@ -734,6 +754,9 @@ AuthForm -> AuthProvider.signIn -> POST /api/v1/auth/login
          -> in-memory session -> authenticated navigation / ProtectedRoute
 ```
 
+This flow shows a successful login. A login 413 stops before the profile
+request. Registration and login both allow [explicit resubmission](frontend/README.md#authentication-request-size-recovery).
+
 The session deadline is derived from the login response `expiresIn` and the
 request start time. The provider checks expiry on a timer, focus and visibility
 changes, and cleans up listeners and the response interceptor. A 401 response
@@ -753,6 +776,9 @@ React page/component
 
 `src/types/` defines the API contracts. `normalizeApiError` converts errors into a consistent status, code, and message structure. The status component calls `GET /api/v1/status` on mount and manual refresh. The Vite proxy is development-only; production hosting must provide equivalent API routing and an SPA history fallback. The backend independently validates bearer tokens and authorization.
 
+For an application 413, the form displays the public backend message.
+A non-JSON proxy response uses the [HTTP status fallback](frontend/README.md#request-body-limits-and-recovery).
+
 For matrix jobs, `useJobs` coordinates selected snapshots, `useJobPolling`
 and `useJobActions` through the shared client. See the [read and mutation policies](frontend/README.md#controlled-polling-and-expiration).
 
@@ -763,6 +789,7 @@ EncryptPage / DecryptPage -> CryptoForm (mode, authenticated session)
     -> prepareCryptoInput -> strict Base64 / UTF-8 utilities
     -> encrypt / decrypt (Bearer JWT, optional AbortSignal)
     -> POST /api/v1/crypto/encrypt or /crypto/decrypt
+    -> Bearer checks -> JSON body limit -> DTO and decoded input validation
     -> Spring Boot JCA AES-GCM -> successful operation metadata in MariaDB
     -> result display / explicit clipboard action
     -> Dashboard (refetch statistics and latest-five metadata on return)
@@ -808,6 +835,8 @@ OpenApiDocumentationTest (MockMvc + JsonPath)
 Springdoc derives API paths, schemas, and Bean Validation constraints
 from the application. Explicit Swagger annotations describe operation
 semantics, decoded binary size limits, error responses, and examples.
+The four Auth and Crypto POSTs document application 413 and 415 responses
+with the shared error schema and cache policy. Job errors remain separate.
 The OpenApiCustomizer declares bearerAuth only on the nine protected
 operations and documents shared security errors. Documentation does not
 replace runtime validation or authorization.
@@ -870,13 +899,14 @@ page requests. No account deletion or retention API is implemented.
 The project emphasizes correctness, reproducibility,
 and regression testing through automated verification.
 
-See the [Step 6.4 local baseline](docs/TESTING.md#phase-64-local-verification)
-for counts and coverage, the [concurrency guide](docs/CONCURRENCY.md)
+See the [Step 6.5 local results](docs/TESTING.md#phase-65-local-verification)
+for counts and [coverage](docs/TESTING.md#phase-65-jacoco-results), the [concurrency guide](docs/CONCURRENCY.md)
 for password admission, transaction isolation and cancellation races,
 and the [Job guide](docs/ASYNC_JOBS.md) for contracts and deadlines.
 The testing guide retains Phase 5, [Step 6.1](docs/TESTING.md#phase-61-local-verification),
-[Step 6.2](docs/TESTING.md#phase-62-local-verification) and
-[Step 6.3](docs/TESTING.md#phase-63-local-verification) results.
+[Step 6.2](docs/TESTING.md#phase-62-local-verification),
+[Step 6.3](docs/TESTING.md#phase-63-local-verification) and
+[Step 6.4](docs/TESTING.md#phase-64-local-verification) results.
 
 ### Testing Strategies
 
@@ -892,6 +922,7 @@ The testing guide retains Phase 5, [Step 6.1](docs/TESTING.md#phase-61-local-ver
 - Regression testing.
 - Bounded concurrent calls and controlled transaction interleavings.
 - Spring Boot application-context and MockMvc integration testing.
+- Instrumented servlet streams and real HTTP/1.1 fixed-length, chunked and interrupted uploads against embedded Tomcat.
 - Web MVC slice testing with Mockito and interaction verification.
 - API error mapping, binary round trips, and boundary validation.
 - Generated OpenAPI contract checks and executable documentation examples.
@@ -940,11 +971,14 @@ The testing guide retains Phase 5, [Step 6.1](docs/TESTING.md#phase-61-local-ver
 | Status Controller Integration Tests | 3 |
 | Crypto Service Tests | 5 |
 | Crypto Configuration Integration Tests | 2 |
-| Crypto Input Decoder Tests | 12 |
+| Crypto Input Decoder Tests | 16 |
+| JSON Request Size Filter Tests | 58 |
+| JSON Request Boundary Integration Tests | 9 |
+| JSON Request HTTP Integration Tests | 8 |
 | Crypto Error Handling Integration Tests | 4 |
 | Crypto Controller Integration Tests | 13 |
 | Crypto Controller Mockito Tests | 4 |
-| OpenAPI Documentation Tests | 17 |
+| OpenAPI Documentation Tests | 22 |
 | Crypto Operation Repository Tests | 6 |
 | Crypto Persistence Integration Tests | 5 |
 | User Repository Tests | 4 |
@@ -973,7 +1007,13 @@ The testing guide retains Phase 5, [Step 6.1](docs/TESTING.md#phase-61-local-ver
 | Authentication Resource Integration Tests | 2 |
 | Database Resource Lifecycle Integration Tests | 4 |
 | Resource Isolation Concurrency Tests | 2 |
-| **Total** | **685** |
+| **Total** | **769** |
+
+Step 6.5.6 passed **769 tests in 68 executable classes** with zero
+failures, errors, skips or Surefire retries. The [request-size selector](docs/TESTING.md#request-size-and-workload-suites)
+covered 113 cases, the resource selector 26 and the asynchronous selector
+352. All 22 OpenAPI cases overlap between the first and third selectors.
+The 469 distinct focused cases are part of the full backend inventory.
 
 Step 6.4.6 passed **685 tests in 65 executable classes** locally with zero
 failures, errors, skips or Surefire retries. The [resource selector](docs/TESTING.md#resource-management-suites)
@@ -983,7 +1023,7 @@ checks authentication capacity. Both selectors are subsets of the full run.
 
 Step 6.3.7 passed **658 tests in 60 classes** locally on 2026-12-27 with
 zero failures, errors or skips. The [27-class job regression](docs/TESTING.md#asynchronous-job-suites)
-covered 346 of these tests, including the 16 OpenAPI cases counted above.
+covered 346 of these tests, including the 16 OpenAPI cases at that milestone.
 Three 18/18 cancellation runs repeated a subset. The original 73
 concurrency cases remained in the full run.
 
@@ -1013,7 +1053,9 @@ Additional verification includes:
 The status and cryptographic endpoints are verified with MockMvc and manual
 local HTTP requests. Crypto API tests cover text and arbitrary binary data,
 empty and maximum-sized inputs, nonce randomization, invalid keys, tampering,
-incorrect AAD, malformed requests, and both validation layers. Mockito slice
+incorrect AAD, malformed requests, encoded fields and decoded workloads.
+[Embedded HTTP tests](docs/TESTING.md#request-size-and-workload-verification)
+also exercise body limits, rejection order and recovery. Mockito slice
 tests verify decoded arguments and user ID propagation, rejection before
 service invocation, and generic HTTP 500 mapping. OpenAPI tests check metadata,
 operation summaries and tags, schemas, required fields, size limits, Base64
@@ -1051,6 +1093,15 @@ JaCoCo 0.8.16 is configured in the root `pom.xml`:
   unit and integration tests without changing the test count.
 - The `benchmark` profile sets `jacoco.skip=true`, keeping coverage
   instrumentation and reporting separate from JMH execution.
+
+#### Phase 6.5 local coverage and benchmark compatibility
+
+The [standard build](docs/TESTING.md#phase-65-jacoco-results) reached
+**96.28% lines** and **91.88% branches** on 2026-12-29. Both Maven profiles
+passed the same 769 cases. [JMH compatibility](docs/TESTING.md#jmh-compatibility)
+covered 5/5 discovered methods and 12/12 smoke configurations. Regenerating
+the dashboard data from 36 archived configurations and 360 observations
+produced identical bytes. The archived performance results remain unchanged.
 
 #### Phase 6.4 local coverage and benchmark compatibility
 
@@ -1146,6 +1197,10 @@ for commands.
 
 ### Frontend Unit Testing and Coverage (Vitest)
 
+Step 6.5 passed 330 tests in 17 files. [V8 coverage](docs/TESTING.md#step-65-vitest-v8-results)
+remained at 88.24% statements, 86.56% branches, 81.36% functions and
+88.20% lines. All four gates passed.
+
 Step 6.4 passed 325 cases in 17 files. Two new authentication recovery
 tests account for the increase. The [V8 results](docs/TESTING.md#step-64-vitest-v8-results)
 matched Step 6.3 across all four metrics.
@@ -1213,8 +1268,9 @@ checking (`onUnhandledFrame: 'error'`).
 React Testing Library and user-event exercise real React components, hooks,
 utilities and Axios requests. MSW supplies controlled HTTP responses rather
 than requiring a running Spring Boot service or MariaDB instance. The
-authentication suite uses the real AuthProvider with a test router; other
-component suites supply an authenticated context fixture. Test tokens and
+authentication suite and the Crypto request-size recovery scenarios use
+the real `AuthProvider` with `MemoryRouter`. Other component scenarios use
+authenticated context fixtures where appropriate. Test tokens and
 payloads are synthetic, not real JWTs or AES-GCM results. Dashboard chart
 rendering is mocked while the real distribution calculation and chart-data
 selection are exercised. Responsive DOM content is checked, but native
@@ -1224,8 +1280,10 @@ authorization are not established by these mocked tests. Step 6.3 added
 The [frontend guide](frontend/README.md#frontend-component-and-integration-testing)
 describes controlled cancellation and conflict coverage. Step 6.4 added
 [registration and login overload checks](frontend/README.md#step-64-overload-compatibility-tests)
-to `AuthIntegration.test.tsx`, now at 29 cases. The following table records
-the original eight files at Step 5.3.
+to `AuthIntegration.test.tsx`, bringing it to 29 cases at that milestone.
+Step 6.5 added [HTTP 413 recovery tests](frontend/README.md#step-65-request-size-compatibility-tests),
+bringing AuthIntegration to 31 and CryptoForm to 33. The following table
+records the original eight files at Step 5.3.
 
 | Test file (relative to `frontend/src/`) | Passing tests |
 |---|---:|
@@ -1318,6 +1376,10 @@ Vitest/jsdom/MSW suites, these tests use an actual Chromium browser,
 the React application, the real Spring Boot HTTP API, JWT authentication,
 Flyway migrations and MariaDB persistence. API requests used to seed
 synthetic users/operations also go through the real backend.
+
+Step 6.5.6 passed all 87 existing tests in eight Chromium specs. The new
+413 evidence comes from backend HTTP and frontend MSW tests. No Playwright
+413 cases were added.
 
 The following inventory reflects the Step 6.3.7 local run. Step 6.4.6
 passed the same 87 cases in an [isolated Chromium run](docs/TESTING.md#isolated-browser-e2e).
@@ -1801,6 +1863,10 @@ and is not a valid way to test an authenticated redirect. The expiry check tempo
 
 ### Frontend optimization verification and bundle measurements
 
+The [Step 6.5 production build](frontend/README.md#step-65-local-bundle-observations)
+retained all eight lazy-loaded pages, including an independent JobsPage.
+TypeScript and Vite passed. ESLint reported zero errors and zero warnings.
+
 The [Step 6.4 build](frontend/README.md#step-64-local-bundle-observations)
 retained eight lazy-loaded pages and an independent JobsPage chunk.
 
@@ -2223,6 +2289,8 @@ cryptoflow/
 │   │           │   ├── InvalidCredentialsException.java
 │   │           │   └── InvalidRegistrationException.java
 │   │           ├── security/
+│   │           │   ├── BoundedJsonRequest.java
+│   │           │   ├── JsonRequestSizeFilter.java
 │   │           │   ├── JobGlobalRateLimitFilter.java
 │   │           │   ├── JobRateLimiter.java
 │   │           │   ├── JobRequestFilter.java
@@ -2271,6 +2339,8 @@ cryptoflow/
 │   │           │   ├── AuthenticationResourceIntegrationTest.java
 │   │           │   ├── DatabaseResourceLifecycleIntegrationTest.java
 │   │           │   ├── ResourceIsolationConcurrencyTest.java
+│   │           │   ├── JsonRequestBoundaryIntegrationTest.java
+│   │           │   ├── JsonRequestHttpIntegrationTest.java
 │   │           │   ├── StatusControllerTest.java
 │   │           │   ├── CryptoErrorHandlingTest.java
 │   │           │   ├── CryptoControllerIntegrationTest.java
@@ -2295,6 +2365,7 @@ cryptoflow/
 │   │           │   ├── CryptoOperationOwnershipTest.java
 │   │           │   └── UserRepositoryTest.java
 │   │           ├── security/
+│   │           │   ├── JsonRequestSizeFilterTest.java
 │   │           │   ├── JobRateLimiterTest.java
 │   │           │   ├── JobRequestFilterTest.java
 │   │           │   ├── JobRouteProtectionIntegrationTest.java
@@ -2527,7 +2598,12 @@ This checklist preserves the Phase 5 handoff. The later
   - [x] Share bounded BCrypt capacity between registration and login
   - [x] Verify overload handling, permit recovery and [cross-workload boundaries](docs/CONCURRENCY.md#cross-workload-resource-boundaries)
   - [x] Verify 1,097 distinct tests, six coverage gates and JMH compatibility locally
-- [ ] Step 6.5 — Request Size & Workload Limits
+- [x] Step 6.5 — [Request Size & Workload Limits](docs/CONCURRENCY.md#step-65-request-size-and-workload-boundaries) implementation and local verification
+  - [x] Bound authentication and cryptographic JSON bodies before MVC binding
+  - [x] Preserve decoded workload limits and existing Job admission semantics
+  - [x] Verify fixed-length and chunked boundaries, rejection precedence and recovery
+  - [x] Verify 1,186 distinct tests, six coverage gates and JMH compatibility locally
+  - [ ] Complete documentation, pull request and GitHub Actions verification (AC-44)
 - [ ] Step 6.6 — Performance & Load Testing
 - [ ] Step 6.7 — Scalability & Reliability
 
@@ -2687,7 +2763,7 @@ Use `npm run test:watch` (Windows: `npm.cmd run test:watch`) for interactive
 watch mode. The coverage command writes `coverage/index.html`,
 `coverage/coverage-final.json` and `coverage/lcov.info` in the frontend
 directory. These generated artifacts are not committed. See the
-[latest V8 coverage](docs/TESTING.md#step-64-vitest-v8-results)
+[latest V8 coverage](docs/TESTING.md#step-65-vitest-v8-results)
 and [frontend README](frontend/README.md) for scope and results.
 
 The suites can also be run individually, for example:
@@ -3110,6 +3186,37 @@ For [job request and response examples](docs/ASYNC_JOBS.md#5-rest-api-contracts)
 use the **Asynchronous Jobs** group in Swagger UI. Poll the returned
 `Location` with the same owner's credentials.
 
+#### JSON Request Body Limits
+
+The API has 12 operations, three public and nine JWT-protected, including
+four Job operations. The security chain checks these four JSON POSTs
+after authentication and authorization and before MVC binding.
+
+| Endpoint | Maximum body size | Access |
+|---|---:|---|
+| `POST /api/v1/auth/register` | 4,096 bytes | Public |
+| `POST /api/v1/auth/login` | 4,096 bytes | Public |
+| `POST /api/v1/crypto/encrypt` | 393,216 bytes (384 KiB) | Bearer JWT |
+| `POST /api/v1/crypto/decrypt` | 393,216 bytes (384 KiB) | Bearer JWT |
+
+Send `application/json`. Omit `Content-Encoding` or use a single `identity`
+value. Explicitly unsupported media or encoding returns 415 before the
+size check. A declared length over the limit returns 413 without opening
+the body stream. Otherwise the [bounded reader](docs/CONCURRENCY.md#bounded-json-request-processing)
+checks the actual servlet body, including chunked input. Whitespace, escapes
+and encoding overhead count. A body exactly at the limit passes the size
+check only. JSON, field and workload validation still apply.
+
+Missing credentials on protected routes or an invalid bearer token on
+a public login request can produce 401 first. JWT validation may already
+have queried the user repository. With compatible media and valid framing,
+oversized malformed JSON returns 413 before parsing. Under-limit unreadable
+JSON returns 400. See [error responses](#error-responses).
+
+`POST /api/v1/jobs/matrix` keeps its [independent 4,096-byte cap](docs/ASYNC_JOBS.md#83-request-body-limits).
+Accepted Job rate checks can consume budget before body rejection. The
+four POSTs above do not consume Job budgets or reserve Job capacity.
+
 #### Application Status
 
 Windows (PowerShell):
@@ -3143,6 +3250,9 @@ health or readiness check.
 #### Authentication API Contract
 
 Registration and login consume JSON with `username` and `password`.
+The [4,096-byte limit](#json-request-body-limits) covers the whole request.
+A size rejection skips password work, creates no user and issues no JWT.
+It takes precedence over password capacity rejection.
 Usernames contain 3–64 ASCII letters, digits, or underscores and are normalized
 to lowercase. Registration requires at least 15 Unicode code points and at
 most 72 UTF-8 bytes; NUL and malformed Unicode are rejected. BCrypt stores a
@@ -3200,9 +3310,19 @@ AAD are supported. Base64 is an encoding, not a security mechanism.
 | `payloadBase64` | 28–65,564 | 87,420 |
 | `aadBase64` | 0–4,096 | 5,464 |
 
-These are API limits, not inherent AES-GCM algorithm limits. DTO
-validation checks null and encoded length; the decoder checks format
-and decoded length. This does not enforce a total HTTP body-size limit.
+These application limits apply independently of the [393,216-byte JSON cap](#json-request-body-limits).
+DTO validation checks required strings and encoded lengths. The controller
+then checks Base64 syntax and decoded byte lengths before calling the
+service. For example, 65,536 and 65,537 plaintext bytes both encode to
+87,384 padded characters. Only the first fits the decoded limit.
+
+Standard padded Base64 uses `4 × ceil(decoded bytes / 3)` characters.
+At maximum field sizes, compact UTF-8 JSON with the field names above
+uses 92,924 bytes for encryption (52 bytes of JSON overhead) or 92,958
+for decryption (50 bytes of overhead). The larger example takes 371,836
+bytes in UTF-32 with a four-byte BOM. More verbose representations of
+the same inputs can exceed the body limit. The cap preserves the existing
+AES-GCM workload sizes.
 
 **POST /api/v1/crypto/encrypt**
 
@@ -3332,6 +3452,8 @@ cancellation conflicts, quota errors and rate-limit headers. The synchronous end
 | 401 | `UNAUTHORIZED` | Missing or invalid access token |
 | 403 | `FORBIDDEN` | Authorization denied |
 | 409 | `USERNAME_ALREADY_EXISTS` | Duplicate normalized username |
+| 413 | `REQUEST_TOO_LARGE` | Authentication or Crypto JSON body exceeds its endpoint limit |
+| 415 | `UNSUPPORTED_REQUEST_MEDIA_TYPE` | Explicit rejection of unsupported media or content encoding |
 | 500 | `AUTH_OPERATION_FAILED` | Handled data access, transaction or JWT encoding failure |
 | 500 | `CRYPTO_OPERATION_FAILED` | Other checked cryptographic failures or handled persistence/transaction failures |
 | 503 | `AUTH_SERVICE_UNAVAILABLE` | Registration or login cannot acquire a password slot |
@@ -3342,6 +3464,33 @@ Security-filter 401 and 403 responses include a sanitized `WWW-Authenticate`
 challenge. Unlisted routes are denied by security before MVC routing. Framework
 routing errors and unexpected infrastructure failures are not exhaustively
 covered by this error contract.
+
+For the four [bounded JSON POSTs](#json-request-body-limits), the filter
+returns `application/json` with `Cache-Control: no-store` and these exact
+public messages. It adds no `Retry-After`, `WWW-Authenticate` or `Location`.
+
+**HTTP 413**
+
+```json
+{
+  "code": "REQUEST_TOO_LARGE",
+  "message": "The request body exceeds the allowed size."
+}
+```
+
+**HTTP 415**
+
+```json
+{
+  "code": "UNSUPPORTED_REQUEST_MEDIA_TYPE",
+  "message": "Unsupported request media type or encoding."
+}
+```
+
+Missing or malformed media parameters may reach MVC. Framework, container
+and proxy responses can differ. An interrupted upload can close without
+a JSON response. Job routes retain their own `413 JOB_REQUEST_TOO_LARGE`
+and `415 JOB_UNSUPPORTED_MEDIA_TYPE` contracts.
 
 A password delegate exception is not automatically an `AUTH_OPERATION_FAILED`
 response. The [Job API](docs/ASYNC_JOBS.md#101-http-error-responses)
@@ -3507,8 +3656,12 @@ including:
 - Secure key generation, storage, and rotation.
 - Per-key encryption limits.
 - Nonce lifecycle and collision risk management.
-- Application-wide request size and resource controls beyond [Job limits](docs/ASYNC_JOBS.md#8-resource-limits-and-backpressure)
+- Deployment-level request and connection controls beyond the existing
+  [JSON body limits](#json-request-body-limits), [Job limits](docs/ASYNC_JOBS.md#8-resource-limits-and-backpressure)
   and [password concurrency limits](docs/CONCURRENCY.md#step-64-password-work-admission).
+  Per-request body checks do not cap network traffic, HTTP framing or
+  peak heap allocation. Slow clients and aggregate demand still require
+  [separate safeguards](docs/CONCURRENCY.md#resource-and-transport-limitations).
 - Secure transport (TLS), production secret storage and signing-key rotation.
 - Login rate limiting, account lifecycle, password policy review and token revocation strategy.
 - Deployment-specific authorization review, Swagger access restrictions, and CORS policy.

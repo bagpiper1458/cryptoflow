@@ -1,6 +1,9 @@
 package io.github.bagpiper1458.cryptoflow.validation;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -188,5 +191,61 @@ class CryptoInputDecoderTest {
             87420,
             CryptoApiLimits.MAX_PAYLOAD_BASE64_LENGTH
         );
+    }
+
+    @Test
+    void acceptsValuesJustInsideTheDecodedBoundaries() {
+        assertEquals(65535, CryptoInputDecoder.decodePlaintext(encodeBytes(65535)).length);
+        assertEquals(4095, CryptoInputDecoder.decodeAad(encodeBytes(4095)).length);
+        assertEquals(29, CryptoInputDecoder.decodePayload(encodeBytes(29)).length);
+        assertEquals(65563, CryptoInputDecoder.decodePayload(encodeBytes(65563)).length);
+    }
+
+    @Test
+    void distinguishesDecodedLimitsWithinTheSamePaddedLength() {
+        checkMaximum(CryptoInputDecoder::decodeKey, 16, 24);
+        checkMaximum(CryptoInputDecoder::decodePlaintext, 65536, 87384);
+        checkMaximum(CryptoInputDecoder::decodeAad, 4096, 5464);
+        checkMaximum(CryptoInputDecoder::decodePayload, 65564, 87420);
+    }
+
+    private static void checkMaximum(Function<String, byte[]> decode, int maximum, int encodedLimit) {
+        byte[] bytes = new byte[maximum];
+        String padded = Base64.getEncoder().encodeToString(bytes);
+        String unpadded = Base64.getEncoder().withoutPadding().encodeToString(bytes);
+        assertEquals(encodedLimit, padded.length());
+        assertTrue(unpadded.length() < encodedLimit);
+        assertTrue(Arrays.equals(bytes, decode.apply(padded)));
+        assertTrue(Arrays.equals(bytes, decode.apply(unpadded)));
+
+        String excess = encodeBytes(maximum + 1);
+        assertEquals(encodedLimit, excess.length());
+        assertInvalidInput(() -> decode.apply(excess));
+        assertInvalidInput(() -> decode.apply(
+            Base64.getEncoder().withoutPadding().encodeToString(new byte[maximum + 1])));
+    }
+
+    @Test
+    void preservesBasicDecoderHandlingOfUnusedBitsAndMalformedInput() {
+        // The JDK basic decoder accepts non-zero unused bits in the last sextet.
+        String canonical = encodeBytes(16);
+        String alternate = canonical.substring(0, canonical.length() - 3) + "B==";
+        assertFalse(canonical.equals(alternate));
+        assertTrue(Arrays.equals(CryptoInputDecoder.decodeKey(canonical),
+            CryptoInputDecoder.decodeKey(alternate)));
+        assertInvalidInput(() -> CryptoInputDecoder.decodePlaintext("A"));
+        assertInvalidInput(() -> CryptoInputDecoder.decodeAad("AA="));
+        assertInvalidInput(() -> CryptoInputDecoder.decodePayload(encodeBytes(28) + "\n"));
+    }
+
+    @Test
+    void measuresMultibyteDataInDecodedBytes() {
+        String text = "\uD83D\uDD10".repeat(1024);
+        byte[] data = text.getBytes(StandardCharsets.UTF_8);
+        assertEquals(4096, data.length);
+        assertTrue(Arrays.equals(data, CryptoInputDecoder.decodeAad(
+            Base64.getEncoder().encodeToString(data))));
+        assertInvalidInput(() -> CryptoInputDecoder.decodeAad(
+            Base64.getEncoder().encodeToString((text + "x").getBytes(StandardCharsets.UTF_8))));
     }
 }

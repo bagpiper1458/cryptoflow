@@ -27,6 +27,7 @@ import io.github.bagpiper1458.cryptoflow.dto.crypto.EncryptResponse;
 import io.github.bagpiper1458.cryptoflow.dto.crypto.DecryptRequest;
 import io.github.bagpiper1458.cryptoflow.dto.crypto.DecryptResponse;
 import io.github.bagpiper1458.cryptoflow.dto.error.ApiErrorResponse;
+import io.github.bagpiper1458.cryptoflow.security.JsonRequestSizeFilter;
 import io.github.bagpiper1458.cryptoflow.service.CryptoService;
 import io.github.bagpiper1458.cryptoflow.validation.CryptoInputDecoder;
 
@@ -41,6 +42,25 @@ import io.github.bagpiper1458.cryptoflow.validation.CryptoInputDecoder;
         using Base64-encoded binary data.
         """
 )
+@ApiResponses({
+    @ApiResponse(
+        responseCode = "413",
+        description = "REQUEST_TOO_LARGE. Maximum JSON body: "
+            + JsonRequestSizeFilter.MAX_CRYPTO_BODY_BYTES + " bytes including whitespace and escapes. "
+            + "Applies to application size checks after security. Transport errors may be handled by the container.",
+        headers = @Header(name = "Cache-Control", schema = @Schema(type = "string", example = "no-store")),
+        content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = ApiErrorResponse.class))
+    ),
+    @ApiResponse(
+        responseCode = "415",
+        description = "UNSUPPORTED_REQUEST_MEDIA_TYPE for explicit application rejection of unsupported media "
+            + "or content encoding. Omit Content-Encoding or use identity. Framework responses may differ.",
+        headers = @Header(name = "Cache-Control", schema = @Schema(type = "string", example = "no-store")),
+        content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+            schema = @Schema(implementation = ApiErrorResponse.class))
+    )
+})
 @RestController
 @RequestMapping(
     value = "/api/v1/crypto",
